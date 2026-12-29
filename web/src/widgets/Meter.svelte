@@ -100,7 +100,7 @@
   /* Vertical channel meter: a recessed well filled bottom→top green/amber/red, dark above the level. */
   .vmeter {
     position: relative;
-    width: 0.5rem;
+    width: var(--vmeter-w, 0.5rem);
     height: var(--vmeter-h, 7.5rem);
     border-radius: var(--ae-radius-control);
     overflow: hidden;
