@@ -132,6 +132,8 @@ export class SceneSession {
   // Live control-param values, keyed `device:paramId`, mirrored into the scene on change so they
   // persist on save. Re-seeded from the scene whenever it's (re)loaded / the engine hot-swaps.
   paramValues = $state<Record<string, number>>({});
+  // Knob moves made while the engine is coming up or a structural edit is in flight.
+  #heldMoves = new params.HeldMoves();
   // Notes currently sounding, for the keybed highlight — fed by every source (mouse, QWERTY, MIDI) so
   // the on-screen keys light up whichever way you play. Target selection stays view-side; `playNote`
   // takes the device explicitly.
@@ -317,12 +319,15 @@ export class SceneSession {
       clearTimeout(this.#topologyDeadline);
     const accepted = this.topology.accepted;
     if (!accepted) {
-      if (this.topology.outcome.kind === "rejected")
+      if (this.topology.outcome.kind === "rejected") {
+        this.#heldMoves.clear(); // the scene stays, and it already has them
         this.status = `topology rejected: ${this.topology.outcome.message}`;
+      }
       return;
     }
     const edit = accepted.request.delta.payload as (scene: Scene) => void;
     edit(this.scene);
+    this.#heldMoves.applyTo(this.scene);
     // Adopt the engine's view of the new scene in the same step: device ids are reused across scenes
     // (the bench's `dev`), so the outgoing descriptors would describe the wrong device.
     if (derived) {
@@ -332,6 +337,7 @@ export class SceneSession {
     }
     this.topology = clearAccepted(this.topology);
     this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
+    if (this.send) this.#heldMoves.settle(this.send, this.paramValues);
     this.status = `accepted ${accepted.request.label}; installing…`;
   }
 
@@ -371,8 +377,12 @@ export class SceneSession {
   };
 
   // A knob move touches all three param lanes at once — the live map (UI), the scene (for save), and the
-  // engine (live) — so keep them in sync in this one visible place; they mustn't drift apart.
+  // engine (live) — so keep them in sync in this one visible place; they mustn't drift apart. While the
+  // scene itself is about to change, the move is also held, to be settled once the edit is accepted.
   onParamInput(device: string, p: ParamDescriptor, value: number): void {
+    const { kind } = this.topology.outcome;
+    if (!this.send || kind === "submitting" || kind === "unknown")
+      this.#heldMoves.record(this.scene, device, p.id, value);
     this.paramValues[params.key(device, p.id)] = value;
     setSceneParam(this.scene, device, p.id, value);
     this.send?.({ type: "param", device, paramId: p.id, value });
@@ -571,10 +581,10 @@ export class SceneSession {
   }
 
   // Bring the engine up: instantiate the worklet with the current patch + monitor volume, wire the
-  // streaming callbacks to this session's state, and on `ready` seed + push the param values so the
-  // engine matches the scene from the start. Leaves the AudioContext **suspended** — call `resume()`
-  // from a user gesture to hear anything. `onReady` lets the view root finish bring-up with its own
-  // view-side pieces (e.g. the scene view requests Web MIDI there).
+  // streaming callbacks to this session's state, and on `ready` seed the param values. The engine is
+  // built from the patch and already sits at them, so only knobs moved since then are sent. Leaves the
+  // AudioContext **suspended** — call `resume()` from a user gesture to hear anything. `onReady` lets the
+  // view root finish bring-up with its own view-side pieces (e.g. the scene view requests Web MIDI there).
   async start(
     onReady: (r: ReadyMessage, send: (msg: ControlMessage) => void) => void,
   ): Promise<void> {
@@ -657,7 +667,7 @@ export class SceneSession {
             // The orchestrator needs `send` + the storage client (created in `start`).
             if (this.#storage) this.#daw = new DawController(sendFn, this.#storage);
             this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
-            params.pushParams(sendFn, this.scene, this.descriptorOf, this.paramValues);
+            this.#heldMoves.settle(sendFn, this.paramValues);
             this.applyTrackState(); // match the fresh recorder to the scene's track model
             this.#refreshAllWaveforms(); // show any takes already on disk
             onReady(r, sendFn);
