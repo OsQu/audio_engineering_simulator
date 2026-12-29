@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   // The device workbench — the second view root: a focused single-device development view at
   // /devices/<typeId>. It constructs its own SceneSession (the shared engine consumer surface), boots it
   // **suspended** on a known-good bootstrap so the catalog arrives before any gesture, then resolves the
@@ -17,6 +18,7 @@
   import { decodeScene, encodeScene } from "./url-scene";
   import BenchStage from "./BenchStage.svelte";
   import DebugPanel from "./DebugPanel.svelte";
+  import EditNotice from "./widgets/EditNotice.svelte";
   import Keybed from "./widgets/Keybed.svelte";
   import type { WorldApi } from "./world-api";
   import { BENCH_DEVICE, benchScene, bootstrapScene } from "./workbench-scene";
@@ -65,22 +67,28 @@
   // Once the engine is up and the requested device is known, make the bench scene the live scene — a
   // one-time hot-swap off the bootstrap, and again if the route's typeId changes. Prefer the URL-persisted
   // scene when it's for *this* device (reload restore); else the
-  // freshly-generated default bench (device under test).
+  // freshly-generated default bench (device under test). While the engine is busy with another edit the
+  // load waits: this effect tracks the outcome, so it runs again once the channel is free.
   $effect(() => {
     if (!session.ready || !requested || benchedFor === requested.typeId) return;
+    const { kind } = session.topology.outcome;
+    if (kind === "submitting" || kind === "unknown") return;
     const urlDut = initialUrlScene?.patch.devices.find((d) => d.id === BENCH_DEVICE)?.typeId;
     const scene =
       urlDut === requested.typeId ? initialUrlScene : benchScene(requested, session.catalog);
     if (!scene) return;
-    session.replaceTopology("load workbench scene", scene);
-    benchedFor = requested.typeId;
+    const submitted = untrack(() => session.replaceTopology("load workbench scene", scene));
+    if (submitted) benchedFor = requested.typeId;
   });
 
   // Persist the live bench scene to the URL query (debounced `replaceState` — no history spam), path kept
-  // at /devices/<typeId>. Only once the device's bench scene is loaded (never the bootstrap). Reading the
+  // at /devices/<typeId>. Only once the device's bench scene is loaded (never the bootstrap, nor the previous
+  // device's bench while this one's load is pending or was rejected). Reading the
   // scene through `encodeScene` registers the reactive dep, so this re-runs on any patch / param / tap edit.
   $effect(() => {
     if (!requested || benchedFor !== requested.typeId) return;
+    const dut = session.scene.patch.devices.find((d) => d.id === BENCH_DEVICE);
+    if (dut?.typeId !== requested.typeId) return;
     const query = encodeScene(session.scene);
     const typeId = requested.typeId;
     const t = setTimeout(() => {
@@ -308,6 +316,7 @@
       </button>
       <button type="button" class="back" onclick={() => navigate("/")}>← scene view</button>
     </header>
+    <EditNotice {session} {patch} />
     <BenchStage
       {session}
       desc={requested}

@@ -127,6 +127,14 @@ export function pointerMove(
   return { ...state, free: cursor, over: false, legal: false, verdict: null, rejection };
 }
 
+/** Keep an unfinished patch as a pending pick, with the reason it didn't connect (if any). */
+export function hold(
+  state: NonNullable<PatchState>,
+  rejection: Rejection | null = null,
+): NonNullable<PatchState> {
+  return { ...state, mode: "pending", over: false, legal: false, verdict: null, rejection };
+}
+
 // Release. `hit` is the socket picked at the release point *now* — never the last move's verdict — and
 // `clickNotDrag` is true when the press never moved past the threshold. Both modes evaluate a destination
 // the same way, so click + click and drag + drop return the same verdict:
@@ -143,9 +151,7 @@ export function pointerUp(
   deps: PatchDeps,
 ): PatchResult {
   if (!state) return { state: null };
-  const pending = (rejection: Rejection | null = null): PatchResult => ({
-    state: { ...state, mode: "pending", over: false, legal: false, verdict: null, rejection },
-  });
+  const pending = (rejection?: Rejection): PatchResult => ({ state: hold(state, rejection) });
 
   if (hit && isSource(state, hit)) {
     if (state.mode === "drag") return clickNotDrag ? pending() : { state: null };

@@ -90,7 +90,7 @@ loadPatch { transaction, patch }  →  load_patch (compile, queue swap)
 `SceneSession` holds `topology: TopologyState` and one deadline timer. Every structural producer goes through
 
 ```ts
-proposeTopology(label: string, edit: (scene: Scene) => void): boolean
+proposeTopology(label, edit: (scene: Scene) => void, settled?: (result: EditResult) => void): boolean
 ```
 
 which applies `edit` to a detached snapshot to compile, sends it with the request metadata, and keeps `edit`
@@ -101,9 +101,19 @@ connect/disconnect/cable-type (`PatchController`, which re-finds the connection 
 config toggles, DAW track count, studio add/remove device, workbench DUT load / monitored-tap / bench gear,
 scene load, and reload. `replaceTopology(label, scene)` is the whole-scene producer for load paths;
 `hotSwap()` and `submitPatchCandidate()` survive only as thin bridges onto the same channel, so there is no
-unacknowledged `loadPatch` left in production code. The studio status bar offers **Retry topology change**
-on rejection and **Recover topology** on an unknown outcome; recovery rebuilds the candidate from the latest
-accepted scene.
+unacknowledged `loadPatch` left in production code.
+
+A `false` return means the edit was not submitted: it is recorded as `session.editFailure` and the caller
+keeps what the user was doing. `settled` travels with the proposal through retry and recovery and reports the
+engine's verdict. `PatchController` uses both to put a refused or rejected cable back in the user's hand with
+the reason (unless a newer pick has started), and the workbench marks a device as benched only once its load
+was submitted, waiting while the channel is busy.
+
+`widgets/EditNotice.svelte` (wording and actions in the pure `edit-notice.ts`) shows the same feedback in the
+studio and the workbench, outside any menu: **Retry** / **Dismiss** on rejection, **Recover** on an unknown
+outcome, and **Dismiss** for an edit that was never submitted or an ejection with no free space. An unsubmitted
+edit has no retry, because the edit it waited for may have changed what it was judged against. Recovery
+rebuilds the candidate from the latest accepted scene.
 
 ## Task 10.2.4 — Browser and real-worklet transaction proof  · done
 
@@ -114,8 +124,10 @@ accepted scene.
 - Real worklet (`worklet-patch-acceptance.spec.ts`): a compatible transaction yields exactly
   `accepted,installed`; an invalid output reference is rejected with no install event; a protocol mismatch
   never reaches readiness.
-- `TestSceneSession` overrides `proposeTopology` to accept synchronously, so the Story 10.1 studio fixture
-  keeps exercising gestures without audio.
+- `TestSceneSession` runs the production `proposeTopology` over a fake engine that accepts, rejects or stays
+  busy, so the Story 10.1 studio fixture exercises gestures and their failures without audio.
+- `edit-failures.spec.ts` covers busy, rejected and unanswered edits: the studio on that fixture, the
+  workbench on the real worklet with its `loadPatch` messages held back or corrupted.
 
 ## Residual notes (carried forward, not blocking)
 
@@ -124,5 +136,3 @@ accepted scene.
   mapped to `processor-failure` (a missing reply still becomes `unknown` at the deadline).
 - The session arms the deadline with `setTimeout(5_000)` rather than `TRANSACTION_DEADLINE_MS`, and the
   `unavailable` outcome has no dedicated UI affordance (a new proposal resubmits).
-- Browser gesture coverage of "pending action retained until a known outcome" is pure-level only: the studio
-  fixture session auto-accepts; the real-worklet spec drives the protocol directly, not `SceneSession`.
