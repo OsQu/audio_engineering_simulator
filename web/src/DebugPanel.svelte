@@ -10,7 +10,7 @@
   // ranges, and ids the knobs don't. Engine-internal health (overruns/render-ms/drops) + the seed
   // control are deliberately *not* here — they stay on `session.health` / the pinned SEED.
 
-  import { type Watchable, matchesQuery, watchables } from "./bench-watch";
+  import { type Watchable, connectionLosses, matchesQuery, watchables } from "./bench-watch";
   import type { DeviceDescriptor } from "./catalog";
   import { noteName } from "./notes";
   import type { BenchWatch } from "./scene-store";
@@ -49,14 +49,7 @@
   // Per-connection loading losses (dB) — index-aligned with `session.losses`; digital/event edges (null)
   // are skipped (ideal, no resistive loading), matching the scene view's global losses panel.
   const losses = $derived(
-    session.scene.patch.connections
-      .map((c, i) => ({ c, loss: session.losses[i] }))
-      .filter((x) => x.loss !== undefined && x.loss !== null)
-      .map((x) => ({
-        from: deviceName(x.c.from.device),
-        to: deviceName(x.c.to.device),
-        loss: x.loss as number,
-      })),
+    connectionLosses(session.scene.patch.connections, session.losses, deviceName),
   );
 
   // --- MIDI monitor ---------------------------------------------------------------------------------
@@ -160,7 +153,7 @@
         <span class="v muted">— none</span>
       {:else}
         <ul>
-          {#each losses as l (l.from + "→" + l.to)}
+          {#each losses as l (l.key)}
             <li>
               {l.from} → {l.to} <strong>{l.loss.toFixed(2)}</strong> <span class="u">dB</span>
             </li>
