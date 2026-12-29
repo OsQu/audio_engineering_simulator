@@ -218,7 +218,7 @@ export class SceneSession {
     this.#unwireMidi = null;
     if (this.#topologyDeadline) clearTimeout(this.#topologyDeadline);
     this.#topologyDeadline = null;
-    this.#daw?.stopPlayback();
+    this.#daw?.dispose();
     this.#daw = null;
     this.#storageWorker?.terminate();
     this.#storageWorker = null;
@@ -571,21 +571,17 @@ export class SceneSession {
     });
   }
 
-  /** Start the transport rolling and begin playing back every track that has a take. */
+  /** Play every track that has a take from the playhead. The transport rolls once they're loaded. */
   play(device: string): void {
-    this.send?.({ type: "transport", device, action: "play" });
-    const playhead = this.transports[device]?.playhead ?? 0;
     const tracks = this.tracksOf(device).map((_, i) => i);
-    void this.#daw?.startPlayback(device, tracks, playhead);
+    void this.#daw?.play(device, tracks);
   }
 
-  /** Stop the transport, rewind the playhead to the start, and drop playback streams. (The engine's
-   *  `stop` only halts — holding the playhead; the UI convention is stop = return to zero, so we also
-   *  seek. Rewind-while-rolling stays available as its own control.) */
+  /** Stop the transport and rewind the playhead to the start. (The engine's `stop` only halts — holding
+   *  the playhead; the UI convention is stop = return to zero. Rewind-while-rolling stays available as
+   *  its own control.) */
   stop(device: string): void {
-    this.send?.({ type: "transport", device, action: "stop" });
-    this.send?.({ type: "seek", device, pos: 0 });
-    this.#daw?.stopPlayback();
+    this.#daw?.stop(device);
   }
 
   /** Enable/disable recording (independent of rolling — the overdub gate). */
@@ -593,10 +589,9 @@ export class SceneSession {
     this.send?.({ type: "transport", device, action: on ? "recordOn" : "recordOff" });
   }
 
-  /** Jump the playhead to `pos` (digital samples). Drops playback streams — the next play reloads. */
+  /** Jump the playhead to `pos` (digital samples), playing on from there if the transport rolls. */
   seek(device: string, pos: number): void {
-    this.send?.({ type: "seek", device, pos });
-    this.#daw?.stopPlayback();
+    this.#daw?.seek(device, pos);
   }
 
   save(): void {
@@ -669,6 +664,7 @@ export class SceneSession {
           onTopologyRejected: (transaction, message) =>
             this.receiveTopology("rejected", transaction, { message }),
           onTopologyInstalled: () => {
+            this.#daw?.recordersReplaced();
             this.applyTrackState();
             this.#refreshAllWaveforms();
             this.status = "topology installed";
@@ -678,7 +674,7 @@ export class SceneSession {
             const map: Record<string, TransportState> = {};
             for (const s of states) {
               map[s.device] = s;
-              this.#daw?.pump(s.device, s.playhead);
+              this.#daw?.pump(s.device, s.playhead, s.cue);
             }
             this.transports = map;
           },

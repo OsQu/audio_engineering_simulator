@@ -21,6 +21,28 @@ function floats(raw: Uint8Array): number[] {
   );
 }
 
+/** A backend whose file opening can be held back (as a slow disk would) or made to fail. */
+class HeldCreateBackend extends MemoryBackend {
+  failNext = false;
+  #gate = Promise.resolve();
+  release: () => void = () => {};
+
+  hold(): void {
+    this.#gate = new Promise((resolve) => {
+      this.release = resolve;
+    });
+  }
+
+  override async create(name: string): Promise<void> {
+    await this.#gate;
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error("no space");
+    }
+    await super.create(name);
+  }
+}
+
 const PC = "pc"; // a computer device id
 
 describe("take-store", () => {
@@ -130,5 +152,55 @@ describe("take-store", () => {
     // A drain that arrives after stop must not extend the finished file.
     await store.appendRecord(PC, 0, pcm(0.6));
     expect((await store.loadPcm(PC, 0)).byteLength).toBe(4);
+  });
+
+  it("keeps the chunks that arrive while the file is still opening", async () => {
+    const backend = new HeldCreateBackend();
+    const store = new TakeStore(backend);
+    // An earlier, longer take: opening the file must empty it before the new chunks land.
+    backend.release();
+    await store.beginRecord(PC, 0, fakeHeader(0));
+    await store.appendRecord(PC, 0, pcm(9, 9, 9, 9));
+    await store.finishRecord(PC, 0, fakeHeader(16));
+
+    backend.hold();
+    // The worker calls these straight from its message handler, without awaiting the one before.
+    const pending = [
+      store.beginRecord(PC, 0, fakeHeader(0)),
+      store.appendRecord(PC, 0, pcm(0.25)),
+      store.appendRecord(PC, 0, pcm(0.5)),
+    ];
+    const finished = store.finishRecord(PC, 0, fakeHeader(8));
+    const loaded = store.loadPcm(PC, 0);
+    backend.release();
+    await Promise.all(pending);
+
+    expect(await finished).toBe(8);
+    expect(floats(await loaded)).toEqual([0.25, 0.5]);
+  });
+
+  it("does not hold up other tracks while one file opens", async () => {
+    const backend = new HeldCreateBackend();
+    const store = new TakeStore(backend);
+    backend.hold();
+    const opening = store.beginRecord(PC, 0, fakeHeader(0));
+    expect((await store.loadPcm(PC, 1)).byteLength).toBe(0);
+    backend.release();
+    await opening;
+  });
+
+  it("reports a failed open and still serves the track's next take", async () => {
+    const backend = new HeldCreateBackend();
+    const store = new TakeStore(backend);
+    backend.failNext = true;
+    const failed = store.beginRecord(PC, 0, fakeHeader(0));
+    const stray = store.appendRecord(PC, 0, pcm(0.5)); // no open take: dropped
+    await expect(failed).rejects.toThrow("no space");
+    await stray;
+
+    await store.beginRecord(PC, 0, fakeHeader(0));
+    await store.appendRecord(PC, 0, pcm(0.25));
+    await store.finishRecord(PC, 0, fakeHeader(4));
+    expect(floats(await store.loadPcm(PC, 0))).toEqual([0.25]);
   });
 });
