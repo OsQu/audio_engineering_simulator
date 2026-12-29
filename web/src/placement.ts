@@ -8,11 +8,12 @@
 // UI-only furniture, so it never does).
 
 import { descriptorFor } from "./catalog";
-import type { PlacementPreview } from "./effective-placement";
+import { type PlacementPreview, placementFacing } from "./effective-placement";
 import {
   deviceById,
   deviceUnits,
   FRAME_MARGIN,
+  GRID_MM,
   isRack,
   type LayoutCtx,
   type PlacedItem,
@@ -32,9 +33,18 @@ import {
   type Rect2,
   rectsOverlap,
   type Size3,
+  snapToGrid,
   type Vec3,
   type Wall,
 } from "./spatial";
+
+// Callers pass the exact dragged position. Free and floor spots rest on the grid, but a rack slot is
+// always picked from the exact position: the grid and the rack unit don't share a pitch, so snapping
+// first would shift a unit by a slot.
+const onGrid = (x: number, y: number): { x: number; y: number } => ({
+  x: snapToGrid(x, GRID_MM),
+  y: snapToGrid(y, GRID_MM),
+});
 
 // The rack occupants (start-slot + U-height) in `rackId`, excluding one device — the collision set the
 // slot finder needs.
@@ -51,8 +61,10 @@ function rackOccupants(ctx: LayoutCtx, rackId: string, excludeId: string): RackO
 }
 
 // If elevation `(x,y)` lands over an open rack on the shown wall, the nearest free start-slot a
-// `units`-high device fits at — else null. The drag-snap target. `(x,y)` are elevation coords (the
-// rack is compared via its projected frame), so this works identically on every wall.
+// `units`-high device fits at — else null. The drag-snap target. `(x,y)` is the device's lower-left
+// corner in elevation coords (the rack is compared via its projected frame), so this works identically
+// on every wall. The nearest slot boundary wins, so a unit a few mm off its slot stays in it — including
+// half a unit below slot 0, over the frame's bottom margin.
 export function rackSlotAt(
   ctx: LayoutCtx,
   excludeId: string,
@@ -67,10 +79,10 @@ export function rackSlotAt(
     const within =
       x >= frame.x &&
       x <= frame.x + frame.width &&
-      y >= slotOy &&
+      y >= slotOy - RACK_UNIT_MM / 2 &&
       y <= slotOy + rack.slots * RACK_UNIT_MM;
     if (!within) continue;
-    const desired = Math.floor((y - slotOy) / RACK_UNIT_MM);
+    const desired = Math.round((y - slotOy) / RACK_UNIT_MM);
     const slot = nearestFreeSlot(
       { slots: rack.slots },
       rackOccupants(ctx, rack.id, excludeId),
@@ -102,7 +114,7 @@ export function canPlace(
   const units = deviceUnits(ctx.catalog, device.typeId);
   if (units > 0 && rackSlotAt(ctx, id, x, y, units)) return true;
   const size = footprint(desc.formFactor);
-  const candidate: Rect2 = { x, y, width: size.width, height: size.height };
+  const candidate: Rect2 = { ...onGrid(x, y), width: size.width, height: size.height };
   return !placedItems.some((it) => it.id !== id && rectsOverlap(candidate, it.rect));
 }
 
@@ -116,15 +128,16 @@ export function placementPreviewAt(
   y: number,
 ): PlacementPreview | null {
   const rack = rackById(ctx.scene, id);
+  const spot = onGrid(x, y);
   if (ctx.view === "top") {
     if (rack) {
-      const position = { x, y: rack.position.y, z: y };
+      const position = { x: spot.x, y: rack.position.y, z: spot.y };
       const size = orientedSize(rackFrameSize(rack), rack.wall);
       return {
         kind: "studio-rack",
         rackId: rack.id,
         space: rack.space,
-        wall: nearestWall({ x: x + size.width / 2, z: y + size.depth / 2 }, ctx.room),
+        wall: nearestWall({ x: spot.x + size.width / 2, z: spot.y + size.depth / 2 }, ctx.room),
         position,
       };
     }
@@ -140,8 +153,8 @@ export function placementPreviewAt(
       kind: "studio-free",
       deviceId: id,
       space: place.space,
-      wall: nearestWall({ x: x + size.width / 2, z: y + size.depth / 2 }, ctx.room),
-      position: { x, y: place.position.y, z: y },
+      wall: nearestWall({ x: spot.x + size.width / 2, z: spot.y + size.depth / 2 }, ctx.room),
+      position: { x: spot.x, y: place.position.y, z: spot.y },
     };
   }
   if (!ctx.wall) return null;
@@ -151,7 +164,14 @@ export function placementPreviewAt(
       rackId: rack.id,
       space: rack.space,
       wall: rack.wall,
-      position: elevationToWorld(rack.position, rackFrameSize(rack), rack.wall, ctx.room, x, y),
+      position: elevationToWorld(
+        rack.position,
+        rackFrameSize(rack),
+        rack.wall,
+        ctx.room,
+        spot.x,
+        spot.y,
+      ),
     };
   }
   const device = deviceById(ctx.scene, id);
@@ -167,7 +187,7 @@ export function placementPreviewAt(
     deviceId: id,
     space: place.space,
     wall: place.wall,
-    position: elevationToWorld(place.position, size, place.wall, ctx.room, x, y),
+    position: elevationToWorld(place.position, size, place.wall, ctx.room, spot.x, spot.y),
   };
 }
 
@@ -179,9 +199,17 @@ export function moveTo(ctx: LayoutCtx, id: string, x: number, y: number): void {
     return;
   }
   if (!ctx.wall) return;
+  const spot = onGrid(x, y);
   const rack = rackById(ctx.scene, id);
   if (rack) {
-    rack.position = elevationToWorld(rack.position, rackFrameSize(rack), rack.wall, ctx.room, x, y);
+    rack.position = elevationToWorld(
+      rack.position,
+      rackFrameSize(rack),
+      rack.wall,
+      ctx.room,
+      spot.x,
+      spot.y,
+    );
     return;
   }
   const device = deviceById(ctx.scene, id);
@@ -199,8 +227,9 @@ export function moveTo(ctx: LayoutCtx, id: string, x: number, y: number): void {
   } else {
     const desc = descriptorFor(ctx.catalog, device.typeId);
     const size = desc ? footprint(desc.formFactor) : { width: 0, height: 0, depth: 0 };
+    place.facing = placementFacing(ctx.scene, place); // read before the rack link goes
     place.rack = undefined;
-    place.position = elevationToWorld(place.position, size, place.wall, ctx.room, x, y);
+    place.position = elevationToWorld(place.position, size, place.wall, ctx.room, spot.x, spot.y);
   }
 }
 
@@ -208,11 +237,12 @@ export function moveTo(ctx: LayoutCtx, id: string, x: number, y: number): void {
 // wall** the item now sits against (its box centre decides), so it appears in that wall's elevation. A
 // rack's mounted gear follows its wall.
 export function moveToTop(ctx: LayoutCtx, id: string, x: number, y: number): void {
+  const spot = onGrid(x, y);
   const rack = rackById(ctx.scene, id);
   if (rack) {
-    rack.position = { x, y: rack.position.y, z: y };
+    rack.position = { x: spot.x, y: rack.position.y, z: spot.y };
     const s = orientedSize(rackFrameSize(rack), rack.wall);
-    const w = nearestWall({ x: x + s.width / 2, z: y + s.depth / 2 }, ctx.room);
+    const w = nearestWall({ x: spot.x + s.width / 2, z: spot.y + s.depth / 2 }, ctx.room);
     if (w !== rack.wall) {
       rack.wall = w;
       for (const d of ctx.scene.patch.devices) {
@@ -230,9 +260,10 @@ export function moveToTop(ctx: LayoutCtx, id: string, x: number, y: number): voi
     desc ? footprint(desc.formFactor) : { width: 0, height: 0, depth: 0 },
     place.wall,
   );
+  place.facing = placementFacing(ctx.scene, place);
   place.rack = undefined;
-  place.position = { x, y: place.position.y, z: y };
-  place.wall = nearestWall({ x: x + s.width / 2, z: y + s.depth / 2 }, ctx.room);
+  place.position = { x: spot.x, y: place.position.y, z: spot.y };
+  place.wall = nearestWall({ x: spot.x + s.width / 2, z: spot.y + s.depth / 2 }, ctx.room);
 }
 
 // The wall + world position a newly-added item spawns at: flush against the wall in view, at elevation

@@ -91,13 +91,23 @@ describe("rackSlotAt", () => {
     expect(rackSlotAt(ctx, "x", 300, 108, 2)).toEqual({ rackId: "r1", slot: 2 });
   });
 
+  it("keeps every slot for a unit sitting exactly in it, or wobbling a few mm around it", () => {
+    for (let slot = 0; slot < 8; slot++) {
+      const y = 14 + slot * 44.45; // where a unit mounted in `slot` is drawn
+      for (const wobble of [-10, 0, 10]) {
+        expect(rackSlotAt(ctx, "x", 300, y + wobble, 1)).toEqual({ rackId: "r1", slot });
+      }
+    }
+  });
+
   it("misses when x is left of the frame", () => {
     expect(rackSlotAt(ctx, "x", 50, 20, 2)).toBeNull();
   });
 
-  it("misses when y is below the slot column (in the bottom margin)", () => {
-    // y = 5 is below slotOy (14) — inside the drawn frame but not the U-slot region
-    expect(rackSlotAt(ctx, "x", 300, 5, 2)).toBeNull();
+  it("takes slot 0 down to half a unit below the slot column, then misses", () => {
+    // The column starts at 14, so slot 0 reaches down to 14 − 44.45/2 = −8.2.
+    expect(rackSlotAt(ctx, "x", 300, 0, 2)).toEqual({ rackId: "r1", slot: 0 });
+    expect(rackSlotAt(ctx, "x", 300, -9, 2)).toBeNull();
   });
 
   it("only considers racks on the current wall", () => {
@@ -206,6 +216,103 @@ describe("moveTo — elevation drag mounts into a rack", () => {
     moveTo(ctxOf(scene, "front"), "c1", 300, 20);
     expect(scene.ui.placements.c1.rack).toEqual({ id: "r1", uSlot: 0 });
     expect(scene.ui.placements.c1.wall).toBe("front");
+  });
+});
+
+describe("grid snapping", () => {
+  const rackOnFront: Rack = {
+    id: "r1",
+    space: "s1",
+    wall: "front",
+    facing: "front",
+    position: { x: 100, y: 0, z: 500 },
+    slots: 8,
+  };
+
+  it("never picks the rack slot: a small sideways drag leaves a unit in its slot", () => {
+    for (let uSlot = 0; uSlot <= 6; uSlot++) {
+      const mounted: Placement = {
+        space: "s1",
+        wall: "front",
+        position: { x: 0, y: 0, z: 0 },
+        rack: { id: "r1", uSlot },
+        facing: "front",
+      };
+      const scene = makeScene([rackOnFront], { c1: mounted });
+      // The mounted unit is drawn at x = 100 + 14 = 114, y = 14 + uSlot·44.45.
+      moveTo(ctxOf(scene, "front"), "c1", 120, 14 + uSlot * 44.45);
+      expect(scene.ui.placements.c1.rack).toEqual({ id: "r1", uSlot });
+    }
+  });
+
+  it("snaps a free device to the 50 mm grid, in the preview and the commit", () => {
+    const scene = makeScene([], {
+      d1: { space: "s1", wall: "front", position: { x: 463, y: 0, z: 500 }, facing: "front" },
+    });
+    const ctx = ctxOf(scene, "front");
+    // 1013 / 50 = 20.26 → 1000; 37 / 50 = 0.74 → 50
+    const snapped = { x: 1000, y: 50, z: 500 };
+    expect(placementPreviewAt(ctx, "d1", 1013, 37)).toMatchObject({ position: snapped });
+    moveTo(ctx, "d1", 1013, 37);
+    expect(scene.ui.placements.d1.position).toEqual(snapped);
+  });
+
+  it("snaps a rack and a floor-plan drag too", () => {
+    const scene = makeScene([rackOnFront], {
+      d1: { space: "s1", wall: "front", position: { x: 463, y: 0, z: 500 }, facing: "front" },
+    });
+    moveTo(ctxOf(scene, "front"), "r1", 1013, 0);
+    expect(scene.ui.racks[0].position).toEqual({ x: 1000, y: 0, z: 500 });
+    moveTo(ctxOf(scene, "top"), "d1", 1013, 1237);
+    expect(scene.ui.placements.d1.position).toEqual({ x: 1000, y: 0, z: 1250 });
+  });
+
+  it("judges legality at the snapped spot the release would commit", () => {
+    const scene = makeScene([], {
+      d1: { space: "s1", wall: "front", position: { x: 0, y: 0, z: 0 }, facing: "front" },
+    });
+    const others: PlacedItem[] = [{ id: "other", rect: { x: 250, y: 0, width: 200, height: 100 } }];
+    // 440 overlaps the neighbour's right edge (450), but snaps to 450, which only touches it.
+    expect(canPlace(ctxOf(scene, "front"), others, "d1", 440, 0)).toBe(true);
+  });
+});
+
+describe("dragging out of a rack", () => {
+  it("keeps the side the rack was showing, in the preview and after release", () => {
+    for (const shown of ["back", "front"] as const) {
+      const scene = makeScene(
+        [
+          {
+            id: "r1",
+            space: "s1",
+            wall: "front",
+            facing: shown,
+            position: { x: 100, y: 0, z: 500 },
+            slots: 8,
+          },
+        ],
+        {
+          c1: {
+            space: "s1",
+            wall: "front",
+            position: { x: 0, y: 0, z: 0 },
+            rack: { id: "r1", uSlot: 0 },
+            facing: shown === "back" ? "front" : "back", // stale while mounted
+          },
+        },
+      );
+      const ctx = ctxOf(scene, "front");
+      const preview = placementPreviewAt(ctx, "c1", 2000, 0) ?? undefined;
+      expect(resolveEffectivePlacement(scene, CATALOG, "c1", preview)).toMatchObject({
+        kind: "studio-free",
+        facing: shown,
+      });
+      moveTo(ctx, "c1", 2000, 0);
+      expect(resolveEffectivePlacement(scene, CATALOG, "c1")).toMatchObject({
+        kind: "studio-free",
+        facing: shown,
+      });
+    }
   });
 });
 

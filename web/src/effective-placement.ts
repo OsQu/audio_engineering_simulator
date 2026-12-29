@@ -3,7 +3,7 @@
 // the pure boundary that makes that distinction explicit for every consumer.
 
 import { type DeviceDescriptor, descriptorFor } from "./catalog";
-import type { DeviceFacing, Rack, Scene } from "./scene-store";
+import type { DeviceFacing, Placement, Rack, Scene } from "./scene-store";
 import type { Room, Vec3, Wall } from "./spatial";
 
 export type PlacementDiagnostic =
@@ -44,6 +44,13 @@ export type PlacementPreview =
   | { kind: "studio-mount"; deviceId: string; rackId: string; uSlot: number }
   | { kind: "workbench"; deviceId: string; x: number; y: number };
 
+/** The side a placed device shows: its rack's while mounted (the stored facing is stale then), else its
+ *  own. A device leaving a rack keeps this side. */
+export function placementFacing(scene: Scene, placement: Placement): DeviceFacing {
+  const rack = scene.ui.racks.find((candidate) => candidate.id === placement.rack?.id);
+  return rack?.facing ?? placement.facing;
+}
+
 export function resolveEffectivePlacement(
   scene: Scene,
   catalog: DeviceDescriptor[],
@@ -65,7 +72,8 @@ export function resolveEffectivePlacement(
   }
   if (preview?.kind === "studio-free" && preview.deviceId === deviceId) {
     const room = scene.ui.spaces.find((space) => space.id === preview.space)?.room;
-    const facing = scene.ui.placements[deviceId]?.facing ?? "front";
+    const stored = scene.ui.placements[deviceId];
+    const facing = stored ? placementFacing(scene, stored) : "front";
     return room
       ? {
           kind: "studio-free",
