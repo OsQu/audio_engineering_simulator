@@ -199,6 +199,8 @@
               "value": 31.0
             }
           ],
+          "min": 26.0,
+          "max": 31.0,
           "default": 27.0
         }
       ]
@@ -271,6 +273,8 @@
               "value": 25.0
             }
           ],
+          "min": 24.0,
+          "max": 25.0,
           "default": 25.0
         }
       ]
@@ -2967,18 +2971,24 @@
           "key": "inst1",
           "label": "Inst 1",
           "kind": "toggle",
+          "min": 0.0,
+          "max": 1.0,
           "default": 0.0
         },
         {
           "key": "inst2",
           "label": "Inst 2",
           "kind": "toggle",
+          "min": 0.0,
+          "max": 1.0,
           "default": 0.0
         },
         {
           "key": "phantom",
           "label": "48V",
           "kind": "toggle",
+          "min": 0.0,
+          "max": 1.0,
           "default": 0.0
         }
       ]
@@ -3088,7 +3098,32 @@
           "unit": "dBFS"
         }
       ],
-      "configs": []
+      "configs": [
+        {
+          "key": "usb_sends",
+          "label": "USB sends",
+          "kind": "count",
+          "min": 1.0,
+          "max": 32.0,
+          "default": 2.0
+        },
+        {
+          "key": "usb_returns",
+          "label": "USB returns",
+          "kind": "count",
+          "min": 1.0,
+          "max": 32.0,
+          "default": 2.0
+        },
+        {
+          "key": "track_count",
+          "label": "Tracks",
+          "kind": "count",
+          "min": 1.0,
+          "max": 64.0,
+          "default": 1.0
+        }
+      ]
     }
   ],
   "cables": [
@@ -3473,7 +3508,32 @@
           "unit": "dBFS"
         }
       ],
-      "configs": []
+      "configs": [
+        {
+          "key": "usb_sends",
+          "label": "USB sends",
+          "kind": "count",
+          "min": 1.0,
+          "max": 32.0,
+          "default": 2.0
+        },
+        {
+          "key": "usb_returns",
+          "label": "USB returns",
+          "kind": "count",
+          "min": 1.0,
+          "max": 32.0,
+          "default": 2.0
+        },
+        {
+          "key": "track_count",
+          "label": "Tracks",
+          "kind": "count",
+          "min": 1.0,
+          "max": 64.0,
+          "default": 1.0
+        }
+      ]
     }
   },
   "patch": {

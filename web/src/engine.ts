@@ -194,6 +194,9 @@ export interface EngineHandlers {
   onHealth: (health: HealthMessage) => void;
   /** Output peak for the master meter (linear, ±1.0 = full scale). */
   onLevel: (peak: number) => void;
+  /** The worklet reported an error. Before `onReady` it means the engine couldn't start (e.g. it refused
+   *  the patch), so `onReady` will never fire. */
+  onError: (message: string) => void;
   /** Fired once the engine is live: hands back the catalog and the `send` channel. */
   onReady: (ready: ReadyMessage, send: (msg: ControlMessage) => void) => void;
   /** Live device meter readings (node→host lane), ~47×/s: `[deviceId, values]` per metering device.
@@ -344,6 +347,7 @@ export async function startEngine(
     } else if (d?.type === "error") {
       handlers.onStatus(`worklet error: ${d.message}`);
       console.error("worklet error:", d.message, "\n", d.stack);
+      handlers.onError(d.message);
     } else if (d?.type === "patchAccepted") {
       handlers.onPatchAccepted?.((d as PatchAcceptedMessage).requestId);
     } else if (d?.type === "patchRejected") {

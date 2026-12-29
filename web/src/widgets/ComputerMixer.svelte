@@ -162,6 +162,7 @@
           <button
             type="button"
             onclick={() => daw?.setTrackCount(tracks.length + 1)}
+            disabled={tracks.length >= daw.maxTracks}
             aria-label="Add track">+</button
           >
         </div>

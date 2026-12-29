@@ -89,9 +89,10 @@ describe.each([
     expect(portIds(faceplate, "output")).toEqual(outputs(desc).map((p) => p.id));
   });
 
+  // A `count` config is a size the app writes itself (the computer's lanes and tracks), so no surface draws it.
   it("every config key", () => {
     expect(uniqSorted(surfaces.flatMap(configKeys))).toEqual(
-      uniqSorted(desc.configs.map((c) => c.key)),
+      uniqSorted(desc.configs.filter((c) => c.kind !== "count").map((c) => c.key)),
     );
   });
 

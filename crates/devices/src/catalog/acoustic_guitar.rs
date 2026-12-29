@@ -70,6 +70,8 @@ pub(super) const ACOUSTIC_GUITAR: CatalogEntry = CatalogEntry {
         key: GUITAR_PRESET_KEY,
         label: "Preset",
         kind: ConfigKind::Select,
+        min: 24.0,
+        max: 25.0,
         default: ACOUSTIC_GUITAR_PRESET,
         options: ACOUSTIC_GUITAR_PRESET_OPTIONS,
     }],

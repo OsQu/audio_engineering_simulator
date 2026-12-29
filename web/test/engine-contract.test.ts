@@ -101,7 +101,9 @@ const configOption = object<ConfigOption>({ label: string, value: number });
 const config = object<ConfigDescriptor>({
   key: string,
   label: string,
-  kind: oneOf({ toggle: true, select: true }),
+  kind: oneOf({ toggle: true, select: true, count: true }),
+  min: number,
+  max: number,
   default: number,
   options: optional(array(configOption)),
 });

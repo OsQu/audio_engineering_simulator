@@ -6,14 +6,17 @@
 // projection (no spaces, racks, or placement), which it deserializes and builds.
 //
 // localStorage is disposable (no real scenes are persisted anywhere), so there is **no migration** —
-// a save that doesn't match the current schema is simply discarded and the default scene is used.
+// a save that doesn't match the current schema is left alone and the default scene is used, with a
+// message.
 
 import type { Patch } from "./scene";
+import { assertSceneBody, SceneFormatError } from "./scene-parse";
 import type { Room, Vec3, Wall } from "./spatial";
 import studioSpaces from "./studio-spaces.json";
 
-/** Bump when a saved scene can no longer load correctly; old saves are discarded. That includes a param
- *  or port id that comes to mean something else (test/saved-ids.test.ts). */
+/** Bump when a saved scene can no longer load correctly. That includes a param or port id that comes to mean
+ *  something else (test/saved-ids.test.ts). An old save is then reported and replaced by the default scene,
+ *  but stays stored until the user saves. */
 export const SCHEMA_VERSION = 18;
 
 /** A space (room) in the studio — a UI grouping over the one engine graph (the engine never knows
@@ -285,32 +288,85 @@ export function serializeScene(scene: Scene): string {
   return JSON.stringify(scene);
 }
 
-/** Parse a saved scene string, or `null` if it's unreadable or not the current schema. No migration:
- *  a mismatched version is discarded (localStorage is disposable). Pure — no localStorage, so it's
- *  unit-testable. */
-export function parseScene(raw: string): Scene | null {
+/** What reading a saved scene gives: the scene, or why it can't be used. */
+export type SceneRead =
+  | { scene: Scene; problem?: undefined }
+  | { scene?: undefined; problem: string };
+
+/** Read a saved scene string. No migration: a mismatched version is a problem like any other. Pure — no
+ *  localStorage, so it's unit-testable. */
+export function readScene(raw: string): SceneRead {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return null;
+    return { problem: "it isn't valid JSON" };
   }
-  if (typeof parsed !== "object" || parsed === null) return null;
-  const scene = parsed as Partial<Scene>;
-  if (scene.schemaVersion !== SCHEMA_VERSION) return null;
-  if (!scene.patch || !scene.ui) return null;
-  return { schemaVersion: SCHEMA_VERSION, ui: scene.ui, patch: scene.patch };
+  if (typeof parsed !== "object" || parsed === null) return { problem: "it isn't a scene" };
+  if ((parsed as Partial<Scene>).schemaVersion !== SCHEMA_VERSION) {
+    return { problem: "it comes from another version of the app" };
+  }
+  try {
+    assertSceneBody(parsed);
+  } catch (err) {
+    if (err instanceof SceneFormatError) return { problem: err.message };
+    throw err;
+  }
+  return { scene: { schemaVersion: SCHEMA_VERSION, ui: parsed.ui, patch: parsed.patch } };
 }
 
-/** Persist a scene to localStorage as versioned JSON. */
+/** The scene in a saved string, or `null` if it can't be used (see {@link readScene} for why). */
+export function parseScene(raw: string): Scene | null {
+  return readScene(raw).scene ?? null;
+}
+
+/** Persist a scene to localStorage as versioned JSON.
+ *  @throws when the browser refuses the write, e.g. a `QuotaExceededError` with storage full. */
 export function saveScene(scene: Scene): void {
   localStorage.setItem(STORAGE_KEY, serializeScene(scene));
 }
 
-/** Load the saved scene, or `null` if none / unreadable / not the current schema. */
-export function loadScene(): Scene | null {
+/** The first thing the studio would hide without a word because the place it stands in doesn't exist, or
+ *  `undefined`. A mounted device stands where its rack does. Whether it fits its slot needs the catalog
+ *  (see `misfitGear`). */
+function unplacedGear({ ui, patch }: Scene): string | undefined {
+  const spaces = new Set(ui.spaces.map((s) => s.id));
+  const racks = new Set(ui.racks.map((r) => r.id));
+  const lostRack = ui.racks.find((r) => !spaces.has(r.space));
+  if (lostRack) return `rack "${lostRack.id}" is in a room that doesn't exist`;
+  for (const { id } of patch.devices) {
+    if (!Object.hasOwn(ui.placements, id)) return `device "${id}" isn't placed in any room`;
+    const { rack, space } = ui.placements[id];
+    if (rack && !racks.has(rack.id)) return `device "${id}" is in a rack that doesn't exist`;
+    if (!rack && !spaces.has(space)) return `device "${id}" is in a room that doesn't exist`;
+  }
+}
+
+/** Read the saved scene, or `null` if nothing is saved. Reading never changes what is stored, so an
+ *  unreadable save stays until the user saves over it. */
+export function loadScene(): SceneRead | null {
   const raw = localStorage.getItem(STORAGE_KEY);
-  return raw === null ? null : parseScene(raw);
+  if (raw === null) return null;
+  const read = readScene(raw);
+  if (!read.scene) return read;
+  // Only the bench runs without rooms or placements; the studio shows gear by the room it stands in.
+  if (read.scene.ui.spaces.length === 0) return { problem: "it has no rooms" };
+  const problem = unplacedGear(read.scene);
+  return problem ? { problem } : read;
+}
+
+/** What to tell the user when the saved scene is replaced by the default one. */
+export function savedSceneNotice(why: string): string {
+  return `Your saved scene can't be used, so this is the default one: ${why}. The save is untouched until you save again.`;
+}
+
+/** The studio's opening scene: the saved one, or the default one with a `notice` if the save is
+ *  unreadable. `fallback` is the scene to use if the engine then refuses the saved one. */
+export function openingScene(): { scene: Scene; fallback?: Scene; notice?: string } {
+  const saved = loadScene();
+  if (!saved) return { scene: defaultScene() };
+  if (saved.scene) return { scene: saved.scene, fallback: defaultScene() };
+  return { scene: defaultScene(), notice: savedSceneNotice(saved.problem) };
 }
 
 /** Set a device's control-param value in the scene (so it persists on save), creating the entry if

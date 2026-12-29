@@ -148,3 +148,39 @@ for (const typeId of GUITARS) {
     expect(errors).toEqual([]);
   });
 }
+
+test("the DAW takes tracks up to the limit in the computer's descriptor", async ({ page }) => {
+  // A computer already at 63 tracks, one below the limit.
+  const device = { id: "dev", typeId: "computer", config: [{ key: "track_count", value: 63 }] };
+  await page.goto("/__test__/studio/none");
+  const query = await page.evaluate(async (dev) => {
+    const store = "/src/scene-store.ts";
+    const url = "/src/url-scene.ts";
+    const { SCHEMA_VERSION, defaultTrack } = await import(store);
+    const { encodeScene } = await import(url);
+    return encodeScene({
+      schemaVersion: SCHEMA_VERSION,
+      ui: {
+        spaces: [],
+        racks: [],
+        placements: {},
+        portals: {},
+        tracks: { dev: Array.from({ length: 63 }, (_, i) => defaultTrack(i, 2)) },
+      },
+      patch: {
+        devices: [dev, { id: "spk", typeId: "speaker" }],
+        connections: [],
+        output: { device: "spk", port: 0 },
+      },
+    });
+  }, device);
+  await page.goto(`/devices/computer?s=${query}`);
+  await expect(stageObject(page, "dev")).toBeVisible({ timeout: 30_000 });
+  const mixer = await openFocus(page, "dev");
+  const add = mixer?.getByRole("button", { name: "Add track" });
+  if (!add) throw new Error("the computer opened no mixer");
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect(add).toBeDisabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

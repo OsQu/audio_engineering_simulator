@@ -44,6 +44,9 @@
           onStatus: (message) => {
             detail = message;
           },
+          onError: () => {
+            smokeState = "error";
+          },
           onHealth: () => {},
           onLevel: () => {},
           onReady: (ready, nextSend) => {

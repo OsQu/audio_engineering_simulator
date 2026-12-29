@@ -176,6 +176,7 @@ async function start(options?: Parameters<typeof startEngine>[3]) {
     onStatus: vi.fn(),
     onHealth: vi.fn(),
     onLevel: vi.fn(),
+    onError: vi.fn(),
     onReady: vi.fn(),
     onReadouts: vi.fn(),
     onLosses: vi.fn(),
@@ -441,6 +442,7 @@ describe("worklet → page", () => {
     expect(handlers.onPatchRejected).toHaveBeenCalledExactlyOnceWith(8, "bad patch");
     send({ type: "loadPatch", patch: PATCH });
     expect(handlers.onStatus).toHaveBeenLastCalledWith("worklet error: bad patch");
+    expect(handlers.onError).toHaveBeenCalledExactlyOnceWith("bad patch");
   });
 
   it("meters, transport and health arrive while rendering", async () => {

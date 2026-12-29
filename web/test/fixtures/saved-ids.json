@@ -455,7 +455,11 @@
       "outputs": {
         "0": "USB Out"
       },
-      "configs": {}
+      "configs": {
+        "usb_sends": "USB sends",
+        "usb_returns": "USB returns",
+        "track_count": "Tracks"
+      }
     },
     "computer (2 tracks, 6 returns)": {
       "params": {
@@ -478,7 +482,11 @@
       "outputs": {
         "0": "USB Out"
       },
-      "configs": {}
+      "configs": {
+        "usb_sends": "USB sends",
+        "usb_returns": "USB returns",
+        "track_count": "Tracks"
+      }
     }
   }
 }
