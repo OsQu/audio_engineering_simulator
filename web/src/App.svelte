@@ -43,6 +43,7 @@
   import CablePass from "./widgets/CablePass.svelte";
   import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
   import * as placement from "./placement";
+  import { connectionLosses } from "./bench-watch";
   import * as sceneOps from "./scene-ops";
   import { footprint, type Room, type Wall } from "./spatial";
   import Cable from "./widgets/Cable.svelte";
@@ -218,6 +219,7 @@
   // --- Patch cables --------------------------------------------------------------------
   // A stable key for a connection (its two endpoints), for the {#each} in the cable overlay.
   const connKey = sceneOps.connKey;
+  const deviceName = (id: string): string => session.descriptorOf(id)?.name ?? id;
 
   // The one cable-resolution input every cable-like presentation shares: preview-aware chassis
   // silhouettes and slot frames (leads follow a drag), settled faces, the face-local geometry index,
@@ -502,8 +504,9 @@
   // over scene-ops — addDevice/removeDevice hot-swap, the rack ops don't.
   function addDevice(typeId: string): void {
     const ctx = layout();
+    const id = sceneOps.newDeviceId(typeId);
     session.proposeTopology(`add ${typeId}`, (candidate) =>
-      sceneOps.addDevice({ ...ctx, scene: candidate }, placedItems, typeId),
+      sceneOps.addDevice({ ...ctx, scene: candidate }, placedItems, typeId, id),
     );
   }
   function removeDevice(id: string): void {
@@ -1142,7 +1145,8 @@
                   <span class="dev">{desc.name}</span>
                   {#each desc.readouts as r (r.id)}
                     <span class="reading">
-                      {r.label} <strong>{fmtReading(session.readingFor(d.id, r.id))}</strong>
+                      {r.label}
+                      <strong>{fmtReading(session.readingFor(d.id, r.id), r.unit)}</strong>
                       {r.unit}
                     </span>
                   {/each}
@@ -1151,14 +1155,11 @@
             {/each}
           </ul>
           <ul class="loss-list">
-            {#each scene.patch.connections as c, i (connKey(c))}
-              {@const loss = session.losses[i]}
-              {#if loss !== undefined && loss !== null}
-                <li>
-                  {c.from.device} → {c.to.device}
-                  <strong>{loss.toFixed(2)} dB</strong> loading
-                </li>
-              {/if}
+            {#each connectionLosses(scene.patch.connections, session.losses, deviceName) as l (l.key)}
+              <li>
+                {l.from} → {l.to}
+                <strong>{l.loss.toFixed(2)} dB</strong> loading
+              </li>
             {/each}
           </ul>
         </div>

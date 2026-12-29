@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesQuery, type Watchable, watchables } from "../src/bench-watch";
+import { connectionLosses, matchesQuery, type Watchable, watchables } from "../src/bench-watch";
 import { type Describe, type DeviceDescriptor, typeDescriber } from "../src/catalog";
 import { isWatched, toggleWatch, watchKey } from "../src/scene-ops";
 import type { BenchWatch, Scene } from "../src/scene-store";
@@ -105,5 +105,26 @@ describe("watch-list pins (scene-ops)", () => {
     expect(watchKey({ device: "if", kind: "param", id: "0" })).not.toBe(
       watchKey({ device: "if", kind: "readout", id: "0" }),
     );
+  });
+});
+
+describe("connectionLosses", () => {
+  it("keys each cable on its own, so a stereo pair between two devices doesn't collide", () => {
+    const pair = [0, 1].map((port) => ({ from: { device: "a", port }, to: { device: "b", port } }));
+    const rows = connectionLosses(pair, [-0.5, -0.6], (id) => id.toUpperCase());
+    expect(rows.map((r) => [r.from, r.to, r.loss])).toEqual([
+      ["A", "B", -0.5],
+      ["A", "B", -0.6],
+    ]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(2);
+  });
+
+  it("skips connections without a loss, keeping the rest aligned", () => {
+    const conns = [0, 1, 2].map((port) => ({
+      from: { device: "a", port },
+      to: { device: "b", port },
+    }));
+    const rows = connectionLosses(conns, [null, -0.6], (id) => id);
+    expect(rows).toEqual([{ key: "a:1->b:1", from: "a", to: "b", loss: -0.6 }]);
   });
 });

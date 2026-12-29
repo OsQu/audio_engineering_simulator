@@ -90,7 +90,7 @@ test("every focus surface opens in the studio without a page error", async ({ pa
   const opened: string[] = [];
   for (let i = 0; i < count; i++) {
     const id = await addToStudio(page, i);
-    const typeId = id.replace(/-\d+$/, "");
+    const typeId = id.replace(/-[a-z0-9]+$/, ""); // drop the instance suffix
     await test.step(typeId, async () => {
       const surface = await openFocus(page, id);
       if (surface) {

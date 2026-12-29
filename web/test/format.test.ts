@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ParamDescriptor, ParamKind, ParamTaper } from "../src/catalog";
-import { formatParam, formatParamRange } from "../src/widgets/format";
+import {
+  fmtReading,
+  fmtReadingWithUnit,
+  formatParam,
+  formatParamRange,
+} from "../src/widgets/format";
 
 // A terse param-descriptor builder — only the fields `formatParam` reads (kind/unit/taper) matter here.
 const param = (unit: string, kind: ParamKind = "knob", taper?: ParamTaper): ParamDescriptor => ({
@@ -51,5 +56,29 @@ describe("formatParam", () => {
   it("shows a unitless value with no suffix", () => {
     expect(formatParam(param(""), 5)).toBe("5");
     expect(formatParam(param(""), 0.75)).toBe("0.75");
+  });
+});
+
+describe("fmtReading", () => {
+  it("shows quiet levels down to the floor of the unit's own meter", () => {
+    expect(fmtReading(-90, "dBFS")).toBe("-90.0");
+    expect(fmtReading(-119.9, "dBFS")).toBe("-119.9");
+    expect(fmtReading(-58, "VU")).toBe("-58.0");
+    expect(fmtReading(-58, "dBu")).toBe("-58.0");
+  });
+
+  it("shows a dash at the floor, where the meter reports silence", () => {
+    expect(fmtReading(-120, "dBFS")).toBe("—");
+    expect(fmtReading(-60, "VU")).toBe("—");
+    expect(fmtReading(-60, "dBu")).toBe("—");
+  });
+
+  it("shows a dash in any unit before the first reading arrives", () => {
+    for (const unit of ["dBFS", "VU", "dBu", "dB"]) expect(fmtReading(-120, unit)).toBe("—");
+  });
+
+  it("adds the unit to a level but not to a dash", () => {
+    expect(fmtReadingWithUnit(-90, "dBFS")).toBe("-90.0 dBFS");
+    expect(fmtReadingWithUnit(-120, "dBFS")).toBe("—");
   });
 });
