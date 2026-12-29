@@ -184,3 +184,19 @@ test("the DAW takes tracks up to the limit in the computer's descriptor", async 
   await expect(add).toBeDisabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test("the 8i6's routes can be removed and added back", async ({ page }) => {
+  await openBench(page, "scarlett_8i6");
+  const surface = await openFocus(page, "dev");
+  if (!surface) throw new Error("the 8i6 opened no focus surface");
+  const routes = surface.locator(".route");
+  await expect(routes.first()).toBeVisible();
+  const before = await routes.count();
+  await routes
+    .first()
+    .getByRole("button", { name: /^Remove route/ })
+    .click();
+  await expect(routes).toHaveCount(before - 1);
+  await surface.getByRole("button", { name: "Add route" }).click();
+  await expect(routes).toHaveCount(before);
+});
