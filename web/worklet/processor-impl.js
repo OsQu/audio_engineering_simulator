@@ -95,6 +95,9 @@ class SceneProcessor extends AudioWorkletProcessor {
       // Per-track record lifecycle: `${device}:${track}` → PCM bytes captured this take. Presence means
       // "currently capturing" — the worklet owns the take lifecycle + WAV headers (it has the codec).
       this.capturing = new Map();
+      // Device id → the id of the last seek applied, echoed in transport reports so the page can tell
+      // a playhead reported before a seek from one reported after.
+      this.cues = new Map();
       // Digital rate stamped into a take's WAV header — the interface's rate (= the AudioContext rate).
       this.wavRate = Math.round(sampleRate);
 
@@ -124,7 +127,12 @@ class SceneProcessor extends AudioWorkletProcessor {
             else if (d.action === "recordOff") this.engine.transport_record_enable(d.device, false);
             break;
           case "seek":
+            // Seeking empties the playback rings; refill them in this same message, so no quantum
+            // renders in between and slips the audio against the playhead.
             this.engine.transport_seek(d.device, d.pos);
+            for (const { track, bytes } of d.preroll)
+              this.engine.feed_playback(d.device, track, bytes);
+            this.cues.set(d.device, d.cue);
             break;
           case "trackInput":
             this.engine.set_track_input(d.device, d.track, d.lane);
@@ -317,6 +325,7 @@ class SceneProcessor extends AudioWorkletProcessor {
             playhead: this.engine.playhead(device),
             rolling: this.engine.is_rolling(device),
             recording: this.engine.is_recording(device),
+            cue: this.cues.get(device) ?? 0,
           });
         }
       }

@@ -512,7 +512,7 @@ fn roll_daws(scene: &mut BuiltScene, patch: &Patch) {
             daw.set_track_armed(track, true);
             daw.set_track_level(track, 0.5);
         }
-        daw.transport_mut().set_record_enabled(true);
-        daw.transport_mut().play();
+        daw.set_record_enabled(true);
+        daw.play();
     }
 }
