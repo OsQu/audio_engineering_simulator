@@ -474,7 +474,7 @@ fn built_scene_resolves_the_computer_daw() {
     let daw = scene.daw("computer").expect("the computer is a DAW");
     assert_eq!(daw.track_count(), 1, "default track_count");
     assert!(!daw.transport().is_rolling(), "boots stopped");
-    daw.transport_mut().play();
+    daw.play();
 
     // A second resolution sees the mutation persisted on the schedule's node.
     assert!(

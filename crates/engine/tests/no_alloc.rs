@@ -18,10 +18,10 @@
 
 use engine::{
     AdConverter, AnalogRate, BalancedDriver, BalancedReceiver, BitDepth, Cable, ClockDomainId,
-    Compressor, DaConverter, DcBlocker, EventMessage, EventQueue, EventThru, Farads, GainStage,
-    Graph, InputZ, Lane, MultitrackRecorder, Node, NoiseDensity, Ohms, ParamQueue, Params,
-    PassiveSum, SampleBuffer, SampleRate, SoundFontBank, SoundFontSource, SynthVoice, TestSource,
-    VoltageBuffer, Volts, compile,
+    Compressor, DaConverter, DawControl, DcBlocker, EventMessage, EventQueue, EventThru, Farads,
+    GainStage, Graph, InputZ, Lane, MultitrackRecorder, Node, NoiseDensity, Ohms, ParamQueue,
+    Params, PassiveSum, SampleBuffer, SampleRate, SoundFontBank, SoundFontSource, SynthVoice,
+    TestSource, VoltageBuffer, Volts, compile,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -155,8 +155,8 @@ fn multitrack_recorder_is_allocation_free() {
         .write(&vec![0u8; 4096]); // some playback to stream; underruns to silence later (no alloc)
     rec.set_armed(0, true);
     rec.set_track_level(0, 0.5); // a mid-glide fader so `value_at`/`advance` run in the measured loop
-    rec.transport_mut().play();
-    rec.transport_mut().set_record_enabled(true);
+    rec.play();
+    rec.set_record_enabled(true);
 
     let block = 128;
     let inputs: Vec<Lane> = (0..n_sends)
@@ -184,12 +184,18 @@ fn multitrack_recorder_is_allocation_free() {
     for _ in 0..128 {
         rec.process(&Params::EMPTY, &inputs, &mut outputs);
     }
+    // The host's stop, seek and refill also run on the audio thread, between blocks.
+    rec.stop();
+    rec.seek(0);
+    rec.feed_playback(0, &[0u8; 512]);
+    rec.play();
+    rec.process(&Params::EMPTY, &inputs, &mut outputs);
     let after = ALLOCS.load(Ordering::Relaxed);
 
     assert_eq!(
         before,
         after,
-        "MultitrackRecorder::process allocated {} time(s) over 128 blocks",
+        "MultitrackRecorder allocated {} time(s) over 128 blocks and a stop/seek/play",
         after - before
     );
 }

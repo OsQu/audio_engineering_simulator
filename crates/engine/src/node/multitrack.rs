@@ -65,7 +65,8 @@ pub struct MultitrackRecorder {
     monitoring: Vec<bool>,
     /// Per-track fader — a de-zippered level, driven over the control seam (not an exposed param).
     level: Vec<Smoother>,
-    /// Per-track playback PCM fed by the host (drained per sample while rolling).
+    /// Per-track playback PCM fed by the host (drained per sample while rolling, dropped on stop and
+    /// seek).
     inbound: Vec<ByteRing>,
     /// Per-track recorded PCM for the host to drain to a file (filled per sample while recording).
     outbound: Vec<ByteRing>,
@@ -143,9 +144,11 @@ impl MultitrackRecorder {
         &self.transport
     }
 
-    /// The DAW transport (drive it — play/stop/seek/record-enable).
-    pub fn transport_mut(&mut self) -> &mut Transport {
-        &mut self.transport
+    /// Drop every track's buffered playback: it was read ahead for a position the transport has left.
+    fn clear_playback(&mut self) {
+        for ring in &mut self.inbound {
+            ring.clear();
+        }
     }
 
     /// Assign track `track`'s record/monitor source to send lane `lane`. No-op for a bad track.
@@ -295,8 +298,22 @@ impl DawControl for MultitrackRecorder {
         &self.transport
     }
 
-    fn transport_mut(&mut self) -> &mut Transport {
-        &mut self.transport
+    fn play(&mut self) {
+        self.transport.play();
+    }
+
+    fn stop(&mut self) {
+        self.transport.stop();
+        self.clear_playback();
+    }
+
+    fn seek(&mut self, pos: u64) {
+        self.transport.seek(pos);
+        self.clear_playback();
+    }
+
+    fn set_record_enabled(&mut self, on: bool) {
+        self.transport.set_record_enabled(on);
     }
 
     fn set_track_input(&mut self, track: usize, lane: usize) {
@@ -459,10 +476,59 @@ mod tests {
             "stopped ⇒ silent"
         );
 
-        r.transport_mut().play();
+        r.play();
         let mut outs = tracks_out(1, 4);
         r.process(&Params::EMPTY, &ins, &mut outs);
         assert_eq!(outs[0].sample().as_slice(), &take);
+    }
+
+    /// Feed `old`, roll one 2-sample block of it, run `interrupt`, feed `new`, play again: the next
+    /// block, which must hold only `new`.
+    fn block_after(interrupt: impl Fn(&mut dyn DawControl)) -> Vec<f32> {
+        let mut r = MultitrackRecorder::new(fs(), bits(), 1, 1);
+        let ins = sends(&[0.0], 2);
+        let mut outs = tracks_out(1, 2);
+
+        let daw = r.daw().unwrap();
+        daw.feed_playback(0, &pcm(&[0.1, 0.2, 0.3, 0.4]));
+        daw.play();
+        r.process(&Params::EMPTY, &ins, &mut outs);
+        assert_eq!(outs[0].sample().as_slice(), &[0.1, 0.2]);
+
+        let daw = r.daw().unwrap();
+        interrupt(daw);
+        daw.feed_playback(0, &pcm(&[0.7, 0.8]));
+        daw.play();
+        r.process(&Params::EMPTY, &ins, &mut outs);
+        outs[0].sample().as_slice().to_vec()
+    }
+
+    #[test]
+    fn stop_drops_buffered_playback() {
+        assert_eq!(block_after(|daw| daw.stop()), [0.7, 0.8]);
+    }
+
+    #[test]
+    fn seek_while_rolling_drops_buffered_playback() {
+        assert_eq!(block_after(|daw| daw.seek(0)), [0.7, 0.8]);
+    }
+
+    /// Only playback is dropped: audio captured just before the stop still reaches the take file.
+    #[test]
+    fn stop_and_seek_keep_captured_audio_for_the_host_to_drain() {
+        let mut r = MultitrackRecorder::new(fs(), bits(), 1, 1);
+        let daw = r.daw().unwrap();
+        daw.set_track_armed(0, true);
+        daw.set_record_enabled(true);
+        daw.play();
+        r.process(&Params::EMPTY, &sends(&[0.5], 4), &mut tracks_out(1, 4));
+
+        let daw = r.daw().unwrap();
+        daw.stop();
+        daw.seek(0);
+        let mut buf = [0u8; 64];
+        let n = daw.drain_record_into(0, &mut buf);
+        assert_eq!(unpcm(&buf[..n]), vec![0.5; 4]);
     }
 
     #[test]
@@ -479,8 +545,8 @@ mod tests {
             "stopped ⇒ nothing captured"
         );
 
-        r.transport_mut().play();
-        r.transport_mut().set_record_enabled(true);
+        r.play();
+        r.set_record_enabled(true);
         let mut outs = tracks_out(1, 4);
         r.process(&Params::EMPTY, &ins, &mut outs);
         let mut bytes = vec![0u8; 16];
@@ -500,8 +566,8 @@ mod tests {
         r.set_input(1, 1);
         r.set_armed(1, true);
 
-        r.transport_mut().play();
-        r.transport_mut().set_record_enabled(true);
+        r.play();
+        r.set_record_enabled(true);
 
         let ins = sends(&[0.0, 0.9], 4);
         let mut outs = tracks_out(2, 4);
@@ -526,7 +592,7 @@ mod tests {
         daw.set_track_monitoring(0, false);
         let take = [0.1, 0.2, 0.3, 0.4];
         assert!(daw.feed_playback(0, &pcm(&take)), "the take fits the ring");
-        daw.transport_mut().play();
+        daw.play();
         assert!(daw.transport().is_rolling());
 
         let ins = sends(&[0.0, 0.0], 4);
@@ -542,7 +608,7 @@ mod tests {
         let daw = r.daw().expect("still a DAW after processing");
         daw.set_track_input(1, 1);
         daw.set_track_armed(1, true);
-        daw.transport_mut().set_record_enabled(true);
+        daw.set_record_enabled(true);
         assert!(daw.transport().is_recording());
 
         let ins = sends(&[0.0, 0.7], 4);
@@ -601,7 +667,7 @@ mod tests {
         r.process(&Params::EMPTY, &ins, &mut outs);
         assert_eq!(r.transport().playhead(), 0, "stopped ⇒ held");
 
-        r.transport_mut().play();
+        r.play();
         r.process(&Params::EMPTY, &ins, &mut outs);
         r.process(&Params::EMPTY, &ins, &mut outs);
         assert_eq!(r.transport().playhead(), 256, "two 128-sample blocks");
