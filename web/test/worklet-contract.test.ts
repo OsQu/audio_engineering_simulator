@@ -287,11 +287,12 @@ describe("bring-up", () => {
   });
 });
 
-/** Every message the page can send, with the engine call it should become. */
+/** Every message the page can send, with the engine call it should become, and any that must follow it. */
 const CONTROL: {
   [K in ControlMessage["type"]]: {
     message: Extract<ControlMessage, { type: K }>;
     call: unknown[];
+    then?: unknown[][];
   }[];
 } = {
   param: [
@@ -328,7 +329,26 @@ const CONTROL: {
       call: ["transport_record_enable", "daw", false],
     },
   ],
-  seek: [{ message: { type: "seek", device: "daw", pos: 7 }, call: ["transport_seek", "daw", 7] }],
+  seek: [
+    {
+      message: {
+        type: "seek",
+        device: "daw",
+        pos: 7,
+        cue: 3,
+        preroll: [
+          { track: 0, bytes: new Uint8Array([1, 2]) },
+          { track: 1, bytes: new Uint8Array([3, 4]) },
+        ],
+      },
+      call: ["transport_seek", "daw", 7],
+      // Seeking empties the rings, so the refill comes after it.
+      then: [
+        ["feed_playback", "daw", 0, new Uint8Array([1, 2])],
+        ["feed_playback", "daw", 1, new Uint8Array([3, 4])],
+      ],
+    },
+  ],
   trackInput: [
     {
       message: { type: "trackInput", device: "daw", track: 1, lane: 2 },
@@ -362,11 +382,15 @@ const CONTROL: {
 };
 
 describe("page → worklet", () => {
-  it.each(Object.values(CONTROL).flat())("$message.type → $call.0", async ({ message, call }) => {
+  it.each(Object.values(CONTROL).flat())("$message.type → $call.0", async ({
+    message,
+    call,
+    then = [],
+  }) => {
     const { send } = await start();
     FakeSceneEngine.calls = [];
     send(message);
-    expect(FakeSceneEngine.calls).toEqual([call]);
+    expect(FakeSceneEngine.calls).toEqual([call, ...then]);
   });
 });
 
@@ -420,12 +444,13 @@ describe("worklet → page", () => {
   });
 
   it("meters, transport and health arrive while rendering", async () => {
-    const { handlers } = await start();
+    const { handlers, send } = await start();
+    send({ type: "seek", device: "daw", pos: 0, cue: 3, preroll: [] }); // its cue comes back below
     render(96);
     expect(handlers.onLevel).toHaveBeenLastCalledWith(0);
     expect(handlers.onReadouts).toHaveBeenLastCalledWith([["daw", [-6, -9]]]);
     expect(handlers.onTransports).toHaveBeenLastCalledWith([
-      { device: "daw", playhead: 256, rolling: true, recording: true },
+      { device: "daw", playhead: 256, rolling: true, recording: true, cue: 3 },
     ]);
     expect(handlers.onHealth).toHaveBeenCalledExactlyOnceWith({
       type: "health",
