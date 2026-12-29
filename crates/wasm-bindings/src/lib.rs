@@ -614,15 +614,16 @@ impl SceneEngine {
     pub fn transport_play(&mut self, device: &str) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().play();
+            daw.play();
         }
     }
 
-    /// Stop `device`'s transport (the playhead holds — no rewind). No-op if `device` isn't a DAW.
+    /// Stop `device`'s transport (the playhead holds — no rewind) and drop its
+    /// buffered playback. No-op if `device` isn't a DAW.
     pub fn transport_stop(&mut self, device: &str) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().stop();
+            daw.stop();
         }
     }
 
@@ -631,16 +632,17 @@ impl SceneEngine {
     pub fn transport_record_enable(&mut self, device: &str, on: bool) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().set_record_enabled(on);
+            daw.set_record_enabled(on);
         }
     }
 
-    /// Jump `device`'s playhead to digital-sample position `pos` (negative clamps to 0). No-op if
-    /// `device` isn't a DAW.
+    /// Jump `device`'s playhead to digital-sample position `pos` (negative clamps to 0) and drop
+    /// its buffered playback, so feed the new position's audio after this. No-op if `device` isn't a
+    /// DAW.
     pub fn transport_seek(&mut self, device: &str, pos: f64) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().seek(pos.max(0.0) as u64);
+            daw.seek(pos.max(0.0) as u64);
         }
     }
 
@@ -771,12 +773,12 @@ impl SceneEngine {
         HOST_RATE_HZ
     }
 
-    /// The engine's fixed **signal-path group delay** in milliseconds — the modeled AD + DA FIRs plus
-    /// the implicit [`Capture`] decimator (all linear-phase). One component of the round-trip latency
-    /// the page reports; the dominant terms (the browser's `baseLatency` / `outputLatency`) are
-    /// measured JS-side, and the note-stamping quantum (~2.7 ms) is the input-side granularity. Static
-    /// per scene (three matched 161-tap FIRs at 384 kHz ≈ 0.625 ms for the canonical chain). Off the
-    /// hot path.
+    /// The engine's fixed **signal-path group delay** in milliseconds — the longest path to the output
+    /// tap (converter FIRs plus one block per delayed edge) and the implicit [`Capture`] decimator.
+    /// One component of the round-trip latency the page reports; the dominant terms (the browser's
+    /// `baseLatency` / `outputLatency`) are measured JS-side, and the note-stamping quantum (~2.7 ms)
+    /// is the input-side granularity. Static per scene (three matched 161-tap FIRs at 384 kHz ≈
+    /// 0.625 ms for the canonical chain). Off the hot path.
     #[wasm_bindgen(getter)]
     #[must_use]
     pub fn signal_path_latency_ms(&self) -> f64 {
@@ -797,7 +799,9 @@ mod tests {
     use super::*;
 
     // --- SceneEngine: built from a scene, controlled generically, hot-swappable. -------------------
-    use devices::{ConfigSetting, Connection, DeviceInstance, ParamSetting, Patch, PortRef};
+    use devices::{
+        CableSpec, ConfigSetting, Connection, DeviceInstance, ParamSetting, Patch, PortRef,
+    };
 
     fn dev(id: &str, type_id: &str) -> DeviceInstance {
         DeviceInstance {
@@ -980,6 +984,42 @@ mod tests {
             sounding > 0.05,
             "expected audible output after note_on, got {sounding}"
         );
+    }
+
+    /// A replacement scene with a bad number is refused, and the live one plays on.
+    #[test]
+    fn a_bad_number_in_a_patch_leaves_the_live_scene_playing() {
+        let mut engine =
+            SceneEngine::from_patch(&canonical_patch()).expect("canonical patch builds");
+        engine.note_on("synth", NOTE, 100);
+        assert!(peak_over(&mut engine, 32) > 0.05);
+
+        let mut shorted = canonical_patch();
+        shorted.connections[0].cable = Some(CableSpec {
+            type_id: None,
+            resistance_ohms: -1.0,
+            capacitance_farads: 0.0,
+        });
+        let mut oversized = canonical_patch();
+        let mut computer = dev("pc", "computer");
+        computer.config = vec![ConfigSetting {
+            key: "track_count".into(),
+            value: 1.0e9,
+        }];
+        oversized.devices.push(computer);
+        let mut detuned = canonical_patch();
+        detuned.devices[0].params = vec![ParamSetting {
+            id: 0,
+            value: f32::INFINITY,
+        }];
+
+        for patch in [shorted, oversized, detuned] {
+            engine
+                .queue_patch(&patch)
+                .expect_err("a bad number is refused");
+            let peak = peak_over(&mut engine, 8);
+            assert!(peak > 0.05, "the held note still sounds, got {peak}");
+        }
     }
 
     #[test]

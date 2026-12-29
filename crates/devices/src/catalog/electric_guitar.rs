@@ -54,6 +54,8 @@ pub(super) const ELECTRIC_GUITAR: CatalogEntry = CatalogEntry {
         key: GUITAR_PRESET_KEY,
         label: "Preset",
         kind: ConfigKind::Select,
+        min: 26.0,
+        max: 31.0,
         default: ELECTRIC_GUITAR_PRESET,
         options: ELECTRIC_GUITAR_PRESET_OPTIONS,
     }],

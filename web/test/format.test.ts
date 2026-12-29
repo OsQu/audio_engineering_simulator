@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ParamDescriptor, ParamKind, ParamTaper } from "../src/catalog";
+import type { ConfigDescriptor, ParamDescriptor, ParamKind, ParamTaper } from "../src/catalog";
 import {
   fmtReading,
   fmtReadingWithUnit,
+  formatConfig,
   formatParam,
   formatParamRange,
 } from "../src/widgets/format";
@@ -80,5 +81,25 @@ describe("fmtReading", () => {
   it("adds the unit to a level but not to a dash", () => {
     expect(fmtReadingWithUnit(-90, "dBFS")).toBe("-90.0 dBFS");
     expect(fmtReadingWithUnit(-120, "dBFS")).toBe("—");
+  });
+});
+
+describe("formatConfig", () => {
+  const config = (kind: ConfigDescriptor["kind"]): ConfigDescriptor => ({
+    key: "k",
+    label: "K",
+    kind,
+    min: 0,
+    max: 64,
+    default: 0,
+    ...(kind === "select" ? { options: [{ label: "Steel Guitar", value: 25 }] } : {}),
+  });
+
+  it("shows a toggle as on/off, a count as its number, a selector as its option", () => {
+    expect(formatConfig(config("toggle"), 1)).toBe("on");
+    expect(formatConfig(config("toggle"), 0)).toBe("off");
+    expect(formatConfig(config("count"), 8)).toBe("8");
+    expect(formatConfig(config("select"), 25)).toBe("Steel Guitar");
+    expect(formatConfig(config("select"), 99)).toBe("99");
   });
 });

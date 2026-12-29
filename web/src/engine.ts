@@ -29,7 +29,15 @@ export type ControlMessage =
   | { type: "loadPatch"; requestId?: number; transaction?: TopologyRequestMetadata; patch: Patch }
   // --- DAW transport + tracks (a `computer` device) ---
   | { type: "transport"; device: string; action: "play" | "stop" | "recordOn" | "recordOff" }
-  | { type: "seek"; device: string; pos: number }
+  /** Jump the playhead, dropping buffered playback, and refill the rings with `preroll` (the audio from
+   *  `pos` on) before another block renders. `cue` comes back in {@link TransportState}. */
+  | {
+      type: "seek";
+      device: string;
+      pos: number;
+      cue: number;
+      preroll: { track: number; bytes: Uint8Array }[];
+    }
   | { type: "trackInput"; device: string; track: number; lane: number }
   | { type: "trackArm"; device: string; track: number; armed: boolean }
   | { type: "trackMonitor"; device: string; track: number; on: boolean }
@@ -125,6 +133,9 @@ export type TransportState = {
   playhead: number;
   rolling: boolean;
   recording: boolean;
+  /** The `cue` of the last seek the engine had applied when it reported this (0 before any), so a report
+   *  posted before a seek can be told from one posted after. */
+  cue: number;
 };
 
 /** Live transport states for every DAW device in the scene, on the readouts cadence. */
@@ -181,8 +192,9 @@ export interface EngineControl {
 export interface EngineHandlers {
   onStatus: (message: string) => void;
   /** The engine is unusable: it couldn't be built after its node was created, or its processor threw (the
-   *  browser never calls that processor again). Fired at most once; the caller disposes of it. */
-  onFailure?: (reason: string) => void;
+   *  browser never calls that processor again). `buildRefused` means the worklet failed to build an engine
+   *  from the patch, so another patch may do better. Fired at most once; the caller disposes of it. */
+  onFailure: (reason: string, buildRefused: boolean) => void;
   onHealth: (health: HealthMessage) => void;
   /** Output peak for the master meter (linear, ±1.0 = full scale). */
   onLevel: (peak: number) => void;
@@ -293,17 +305,11 @@ function watchEngine(
   onReady: (ready: ReadyMessage) => void,
 ): void {
   let state: "building" | "ready" | "failed" = "building";
-  const fail = (reason: string): void => {
+  const fail = (reason: string, buildRefused = false): void => {
     if (state === "failed") return;
     state = "failed";
     handlers.onStatus(reason);
-    handlers.onFailure?.(reason);
-  };
-  // Before `ready`, a complaint from the worklet means the engine couldn't be built; after it, that one
-  // message was refused.
-  const complain = (reason: string): void => {
-    if (state === "ready") handlers.onStatus(reason);
-    else fail(reason);
+    handlers.onFailure(reason, buildRefused);
   };
   const mismatch = (ui: number, worklet: number): string =>
     `topology protocol mismatch: UI ${ui}, worklet ${worklet}`;
@@ -325,11 +331,14 @@ function watchEngine(
       }
       case "error":
         console.error("worklet error:", data.message, "\n", data.stack);
-        complain(data.message);
+        // Before `ready` this is the build failing; after it, one refused message.
+        if (state === "ready") handlers.onStatus(`worklet error: ${data.message}`);
+        else fail(data.message, true);
         return;
       case "protocolMismatch": {
         const { actual, expected } = data as ProtocolMismatchMessage;
-        complain(mismatch(actual, expected));
+        if (state === "ready") handlers.onStatus(mismatch(actual, expected));
+        else fail(mismatch(actual, expected));
         return;
       }
       default:

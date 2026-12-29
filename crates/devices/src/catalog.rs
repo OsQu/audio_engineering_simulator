@@ -67,7 +67,9 @@ pub use descriptor::{
     ParamKind, ParamTaper, PortDescriptor, PortDirection, PortDomain, PortKind,
     connectors_compatible,
 };
-pub use expand::{BuiltDevice, describe_device, descriptors, instantiate_described};
+pub use expand::{
+    BuiltDevice, config_descriptors, describe_device, descriptors, instantiate_described,
+};
 pub use spec::DeviceConfig;
 
 use spec::CatalogEntry;

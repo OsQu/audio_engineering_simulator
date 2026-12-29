@@ -109,6 +109,27 @@ for (const { name, open } of VIEWS) {
   });
 }
 
+test("a rejected edit can still be retried after a crash", async ({ page }) => {
+  await trackEngines(page);
+  await interceptPatches(page);
+  await page.goto("/");
+  await startButton(page).click();
+  await expect(devices(page).first()).toBeVisible({ timeout: 30_000 });
+  const before = await devices(page).count();
+  await setTransport(page, "corrupt");
+  await addFirstDevice(page);
+  await expect(action(page, "Retry")).toBeVisible();
+
+  await crashEngine(page);
+  await expect(notice(page)).toContainText("crashed");
+  await setTransport(page, "deliver");
+  await action(page, "Recover").click();
+  await expect(notice(page)).toContainText("rejected", { timeout: 30_000 });
+  await action(page, "Retry").click();
+  await expect(devices(page)).toHaveCount(before + 1);
+  await expect(notice(page)).toHaveCount(0);
+});
+
 test("an engine that can't be built inside the worklet is a failed start too", async ({ page }) => {
   await trackEngines(page);
   await page.route("**/wasm_bindings_bg.wasm", (route) => route.fulfill({ body: "not wasm" }));

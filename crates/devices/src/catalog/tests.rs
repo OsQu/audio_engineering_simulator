@@ -1080,3 +1080,33 @@ fn form_factor_serializes_as_tagged_camel_case() {
     assert!(json.contains(r#""kind":"desktop""#));
     assert!(json.contains("widthMm"));
 }
+
+/// Every config's own default and options pass its limits, or a patch could never carry them.
+#[test]
+fn config_limits_admit_the_default_and_every_option() {
+    for desc in descriptors() {
+        for c in &desc.configs {
+            let offered = c.options.iter().map(|o| o.value).chain([c.default]);
+            for value in offered {
+                assert!(c.accepts(value), "{} {} = {value}", desc.type_id, c.key);
+            }
+            assert_eq!(
+                c.kind == ConfigKind::Select,
+                !c.options.is_empty(),
+                "{} {}: exactly the selectors have options",
+                desc.type_id,
+                c.key
+            );
+        }
+    }
+}
+
+/// Every cable the catalog offers is within the limits a patch's cable is held to.
+#[test]
+fn catalog_cables_are_within_the_patch_limits() {
+    use crate::cables::{CABLE_CAPACITANCE_FARADS, CABLE_RESISTANCE_OHMS};
+    for c in crate::cable_types() {
+        assert!(CABLE_RESISTANCE_OHMS.contains(&c.resistance_ohms));
+        assert!(CABLE_CAPACITANCE_FARADS.contains(&c.capacitance_farads));
+    }
+}

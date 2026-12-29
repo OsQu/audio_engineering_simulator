@@ -3,7 +3,7 @@
 // path). It owns the engine lifecycle, the live readout state streaming from the worklet, the
 // authoritative `Scene`, and the param/config control lanes that mutate it. A class with `$state`
 // fields (a `.svelte.ts` rune module), constructed once per view root with its initial scene — App
-// seeds from `loadScene() ?? defaultScene()`; the workbench seeds from the URL.
+// seeds from `openingScene()`; the workbench seeds from the URL.
 
 import {
   type CableType,
@@ -15,6 +15,7 @@ import {
 import { DawController } from "./daw";
 import type { DawUi } from "./device-ui";
 import { busyReason, type EditFailure, type EngineState } from "./edit-notice";
+import { misfitGear } from "./effective-placement";
 import {
   type ControlMessage,
   type EngineControl,
@@ -36,6 +37,7 @@ import { resizeTracks, setSceneTrack } from "./scene-ops";
 import {
   loadScene,
   type Scene,
+  savedSceneNotice,
   saveScene,
   setSceneConfig,
   setSceneParam,
@@ -80,6 +82,9 @@ export interface MidiLogEntry {
   sent: boolean;
 }
 
+/** The computer's structural config for its DAW track count. */
+const TRACK_COUNT_KEY = "track_count";
+
 /** How many recent note events the MIDI monitor keeps (newest-first, older ones drop off). */
 const MIDI_LOG_MAX = 32;
 
@@ -105,6 +110,9 @@ export class SceneSession {
   // --- Engine lifecycle + status ------------------------------------------------------------------
   status = $state("idle");
   health = $state("");
+  // A problem the user must see (a save that couldn't be read or written), shown as a banner by the view
+  // root until dismissed. Unlike `status`, which only the debug drawer shows.
+  notice = $state("");
   midiStatus = $state("MIDI: requesting access…");
   engine = $state.raw<EngineState>({ kind: "off" });
   // Whether an engine is up or coming up, so there is nothing to start.
@@ -188,8 +196,13 @@ export class SceneSession {
   #unwireMidi: (() => void) | null = null;
   #disposed = false;
 
-  constructor(initialScene: Scene) {
+  // The scene to start with instead if the engine refuses the initial one. Used at most once.
+  #fallback: Scene | null;
+
+  constructor(initialScene: Scene, options: { fallback?: Scene; notice?: string } = {}) {
     this.scene = initialScene;
+    this.#fallback = options.fallback ?? null;
+    this.notice = options.notice ?? "";
   }
 
   // A device's current reading for a readout id, or the meter floor if none has arrived yet. An arrow
@@ -246,7 +259,7 @@ export class SceneSession {
       const reply = { kind: "processor-failure", generation, id } as const;
       this.topology = receive(this.topology, reply, Date.now());
     }
-    this.#daw?.stopPlayback();
+    this.#daw?.dispose();
     this.#daw = null;
     this.#storageWorker?.terminate();
     this.#storageWorker = null;
@@ -502,6 +515,9 @@ export class SceneSession {
       get sends() {
         return session.sendsOf(device);
       },
+      get maxTracks() {
+        return session.maxTracksOf(device);
+      },
       waveform: (t) => session.waveformOf(device, t),
       play: () => session.play(device),
       stop: () => session.stop(device),
@@ -557,6 +573,11 @@ export class SceneSession {
     return port?.channels ?? 2;
   }
 
+  /** The most tracks `device` can have, from its descriptor (1 for a device with no track count). */
+  maxTracksOf(device: string): number {
+    return this.descriptorOf(device)?.configs.find((c) => c.key === TRACK_COUNT_KEY)?.max ?? 1;
+  }
+
   /** Push one track's saved state to the engine — the per-track control seam. Shared by the live track
    *  setters and {@link applyTrackState} (re-apply after a recompile resets the recorder). */
   #sendTrack(device: string, track: number, t: TrackUi): void {
@@ -605,28 +626,24 @@ export class SceneSession {
   /** Change a computer's track count: rewrite its `track_count` config, resize the persisted track
    *  model, then hot-swap (a structural rebuild) and re-apply the track state. */
   setTrackCount(device: string, count: number): void {
-    const n = Math.max(1, Math.round(count));
+    const n = Math.max(1, Math.min(this.maxTracksOf(device), Math.round(count)));
     this.proposeTopology(`resize ${device} tracks`, (scene) => {
-      setSceneConfig(scene, device, "track_count", n);
+      setSceneConfig(scene, device, TRACK_COUNT_KEY, n);
       resizeTracks(scene, device, n, this.sendsOf(device));
     });
   }
 
-  /** Start the transport rolling and begin playing back every track that has a take. */
+  /** Play every track that has a take from the playhead. The transport rolls once they're loaded. */
   play(device: string): void {
-    this.send?.({ type: "transport", device, action: "play" });
-    const playhead = this.transports[device]?.playhead ?? 0;
     const tracks = this.tracksOf(device).map((_, i) => i);
-    void this.#daw?.startPlayback(device, tracks, playhead);
+    void this.#daw?.play(device, tracks);
   }
 
-  /** Stop the transport, rewind the playhead to the start, and drop playback streams. (The engine's
-   *  `stop` only halts — holding the playhead; the UI convention is stop = return to zero, so we also
-   *  seek. Rewind-while-rolling stays available as its own control.) */
+  /** Stop the transport and rewind the playhead to the start. (The engine's `stop` only halts — holding
+   *  the playhead; the UI convention is stop = return to zero. Rewind-while-rolling stays available as
+   *  its own control.) */
   stop(device: string): void {
-    this.send?.({ type: "transport", device, action: "stop" });
-    this.send?.({ type: "seek", device, pos: 0 });
-    this.#daw?.stopPlayback();
+    this.#daw?.stop(device);
   }
 
   /** Enable/disable recording (independent of rolling — the overdub gate). */
@@ -634,26 +651,42 @@ export class SceneSession {
     this.send?.({ type: "transport", device, action: on ? "recordOn" : "recordOff" });
   }
 
-  /** Jump the playhead to `pos` (digital samples). Drops playback streams — the next play reloads. */
+  /** Jump the playhead to `pos` (digital samples), playing on from there if the transport rolls. */
   seek(device: string, pos: number): void {
-    this.send?.({ type: "seek", device, pos });
-    this.#daw?.stopPlayback();
+    this.#daw?.seek(device, pos);
   }
 
   save(): void {
-    saveScene(this.scene);
+    try {
+      saveScene(this.scene);
+    } catch (err) {
+      const full = err instanceof DOMException && err.name === "QuotaExceededError";
+      this.notice = `Your scene wasn't saved: ${full ? "the browser's storage is full" : err}.`;
+      this.status = "scene not saved";
+      return;
+    }
+    this.notice = "";
     this.status = "scene saved";
   }
 
-  // Load the saved scene (if any) into the session + engine. Returns whether a load was submitted, so the
-  // view root can resync its own view state (e.g. the current space) to the new scene's spaces.
+  // Load the saved scene (if any) into the session + engine. A save that can't be read leaves the current
+  // scene playing and says why in the banner; one the engine refuses is reported by the edit notice, like
+  // any other edit. Returns whether a load was submitted, so the view root can resync its own view state
+  // (e.g. the current space) to the new scene's spaces.
   load(): boolean {
-    const loaded = loadScene();
-    if (!loaded) {
+    const saved = loadScene();
+    if (!saved) {
       this.reportFailure("load scene", "there is no saved scene");
       return false;
     }
-    return this.replaceTopology("load scene", loaded);
+    const problem = saved.scene ? misfitGear(saved.scene, this.catalog) : saved.problem;
+    if (!saved.scene || problem) {
+      this.notice = `Your saved scene can't be loaded: ${problem}. The current scene is unchanged.`;
+      return false;
+    }
+    const submitted = this.replaceTopology("load scene", saved.scene);
+    if (submitted) this.notice = "";
+    return submitted;
   }
 
   reload(): void {
@@ -704,11 +737,21 @@ export class SceneSession {
     }
   }
 
-  /** The engine couldn't start, or died. Nothing of it can be reused, so it is released at once. */
-  #engineFailed(reason: string): void {
+  /** The engine couldn't start, or died. Nothing of it can be reused, so it is released at once. A saved
+   *  scene that may be to blame gives way to the fallback one, within the same start; with nothing left to
+   *  try, the user decides what's next. */
+  #engineFailed(reason: string, sceneRefused = false): void {
     if (this.#disposed) return;
     const phase = this.engine.kind === "running" ? "crash" : "start";
     this.#releaseEngine();
+    if (sceneRefused && this.#fallback) {
+      this.notice = savedSceneNotice(reason);
+      this.scene = this.#fallback;
+      this.#fallback = null;
+      this.#heldMoves.clear();
+      void this.bringUpEngine();
+      return;
+    }
     this.engine = { kind: "failed", phase, reason };
     this.status =
       phase === "crash" ? `engine crashed: ${reason}` : `engine start failed: ${reason}`;
@@ -739,7 +782,7 @@ export class SceneSession {
       onStatus: (m) => {
         this.status = m;
       },
-      onFailure: (reason) => this.#engineFailed(reason),
+      onFailure: (reason, buildRefused) => this.#engineFailed(reason, buildRefused),
       onHealth: (h: HealthMessage) => {
         this.health = healthSummary(h);
       },
@@ -767,12 +810,20 @@ export class SceneSession {
       onTopologyRejected: (transaction, message) =>
         this.receiveTopology("rejected", transaction, { message }),
       onTopologyInstalled: () => {
+        this.#daw?.recordersReplaced();
         this.applyTrackState();
         this.#refreshAllWaveforms();
         this.status = "topology installed";
       },
       ...this.#dawHandlers(),
       onReady: (r, send) => {
+        // Only a saved scene has a fallback, and this check needs the catalog that just arrived.
+        const misfit = this.#fallback && misfitGear(this.scene, r.catalog);
+        if (misfit) {
+          this.#engineFailed(misfit, true);
+          return;
+        }
+        this.#fallback = null; // the initial scene builds
         this.catalog = r.catalog;
         this.cables = r.cables;
         this.losses = r.losses;
@@ -792,7 +843,7 @@ export class SceneSession {
         const map: Record<string, TransportState> = {};
         for (const s of states) {
           map[s.device] = s;
-          this.#daw?.pump(s.device, s.playhead);
+          this.#daw?.pump(s.device, s.playhead, s.cue);
         }
         this.transports = map;
       },

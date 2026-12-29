@@ -18,7 +18,7 @@ mod catalog;
 mod scene;
 
 pub use assets::{AssetBuildError, BuildContext, SoundFontBankLibrary};
-pub use build::{BuildError, BuiltScene, build_patch, build_patch_with_assets};
+pub use build::{BuildError, BuiltScene, ValueError, build_patch, build_patch_with_assets};
 pub use cables::{CableType, cable_matches_connectors, cable_types};
 pub use catalog::{
     BuiltDevice, ConfigDescriptor, ConfigKind, ConfigOption, Connector, DeviceConfig,

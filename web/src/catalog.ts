@@ -1,10 +1,11 @@
-// Hand-written TS mirror of the Rust device catalog (crates/wasm-bindings/src/catalog.rs).
+// Hand-written TS mirror of the Rust device catalog (crates/devices/src/catalog/descriptor.rs, cables.rs).
 //
 // The catalog is the registry of device *types* the UI can place. The worklet
 // exposes it via the wasm `catalog()` export (a structured value, serde-wasm-bindgen); these types
 // are what that value deserializes to. Numeric param fields and port domains are engine truth
 // (derived from the node on the Rust side); the labels/units/kinds are authored. Field names are
-// camelCase to match the Rust `#[serde(rename_all = "camelCase")]`; a Rust test pins the type ids.
+// camelCase to match the Rust `#[serde(rename_all = "camelCase")]`; test/engine-contract.test.ts checks
+// these types against real Rust output.
 
 import type { Patch } from "./scene";
 
@@ -36,14 +37,18 @@ export interface ConfigDescriptor {
   key: string;
   label: string;
   kind: ConfigKind;
+  /** The values a patch may set, inclusive; the build rejects anything outside. */
+  min: number;
+  max: number;
   /** Value the device builds with when the instance leaves this key unset. */
   default: number;
   /** Authored choices for a structural selector; absent for a two-state toggle. */
   options?: ConfigOption[];
 }
 
-/** Suggested control widget for a structural config option. */
-export type ConfigKind = "toggle" | "select";
+/** Suggested control widget for a structural config option. A `count` is a whole-number size the app
+ *  writes for the user (USB channels, DAW tracks), so no faceplate draws a control for it. */
+export type ConfigKind = "toggle" | "select" | "count";
 
 /** One labeled numeric choice for a structural selector. */
 export interface ConfigOption {

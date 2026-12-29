@@ -66,7 +66,8 @@ pub struct DeviceInstance {
 pub struct ConfigSetting {
     /// Structural config key (matches `ConfigDescriptor.key`).
     pub key: String,
-    /// Value selecting the structural choice; a toggle is `0.0` (off) / `1.0` (on).
+    /// Value selecting the structural choice; a toggle is `0.0` (off) / `1.0` (on). The build rejects
+    /// one outside the descriptor's limits.
     pub value: f32,
 }
 
@@ -79,7 +80,7 @@ pub struct ConfigSetting {
 pub struct ParamSetting {
     /// Exposed param id — its position in the device's exposed param list (matches `ParamDescriptor.id`).
     pub id: u32,
-    /// Target value; clamped to the param's declared range when applied.
+    /// Starting value. The build rejects one that isn't finite or lies outside the param's range.
     pub value: f32,
 }
 

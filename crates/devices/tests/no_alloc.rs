@@ -14,10 +14,10 @@
 )]
 
 use devices::{
-    BuiltScene, CableSpec, ConfigDescriptor, ConfigSetting, Connection, Connector, DeviceConfig,
-    DeviceDescriptor, DeviceInstance, Patch, PortDescriptor, PortDirection, PortDomain, PortKind,
-    PortRef, SoundFontBankLibrary, build_patch_with_assets, cable_matches_connectors, cable_types,
-    connectors_compatible, describe_device, descriptors,
+    BuiltScene, CableSpec, ConfigDescriptor, ConfigKind, ConfigSetting, Connection, Connector,
+    DeviceConfig, DeviceDescriptor, DeviceInstance, Patch, PortDescriptor, PortDirection,
+    PortDomain, PortKind, PortRef, SoundFontBankLibrary, build_patch_with_assets,
+    cable_matches_connectors, cable_types, connectors_compatible, describe_device, descriptors,
 };
 use engine::{
     AnalogRate, EventInputId, EventMessage, EventQueue, ParamHandle, ParamQueue, SoundFontBank,
@@ -142,14 +142,20 @@ fn config_variants(device: &DeviceDescriptor) -> Vec<Vec<ConfigSetting>> {
         key: c.key.clone(),
         value: c.options.first().map_or(1.0, |option| option.value),
     };
+    let options: Vec<ConfigSetting> = device
+        .configs
+        .iter()
+        .filter(|c| c.kind != ConfigKind::Count) // sized to the gear it is plugged into instead
+        .map(engaged)
+        .collect();
     let mut variants = vec![vec![]];
-    if !device.configs.is_empty() {
-        variants.push(device.configs.iter().map(engaged).collect());
+    if !options.is_empty() {
+        variants.push(options);
     }
     variants
 }
 
-/// The hidden config keys that size a computer's USB bus to the interface it is plugged into.
+/// The host-written config keys that size a computer's USB bus to the interface it is plugged into.
 fn usb_config((sends, returns): (u16, u16)) -> Vec<ConfigSetting> {
     [("usb_sends", sends), ("usb_returns", returns)]
         .map(|(key, channels)| ConfigSetting {
@@ -506,7 +512,7 @@ fn roll_daws(scene: &mut BuiltScene, patch: &Patch) {
             daw.set_track_armed(track, true);
             daw.set_track_level(track, 0.5);
         }
-        daw.transport_mut().set_record_enabled(true);
-        daw.transport_mut().play();
+        daw.set_record_enabled(true);
+        daw.play();
     }
 }

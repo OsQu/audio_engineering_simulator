@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::{Connection, DeviceInstance};
+use crate::scene::{ConfigSetting, Connection, DeviceInstance, ParamSetting};
 use engine::{
     AdConverter, BitDepth, DaConverter, EventMessage, EventQueue, Graph, InputZ, MicPreamp, Ohms,
     ParamQueue, SampleRate, Speaker, SynthVoice, VoltageBuffer, Volts, compile, spl_to_pascals,
@@ -390,6 +390,100 @@ fn playable_loop_closes_through_the_computer() {
     );
 }
 
+/// The signal-path latency `patch` reports once built, in analog samples.
+fn latency(patch: &Patch) -> f64 {
+    build_patch(patch, BLOCK_LEN, rate(), 0)
+        .expect("builds")
+        .schedule()
+        .group_delay_samples()
+}
+
+/// The reported latency is the path the sound takes, not the sum of the 8i6's ten converters. Each FIR
+/// adds (161 − 1)/2 = 80 analog samples. Direct: AD + DA = 160. With a computer patched in, the round
+/// trip adds its one block: 160 + 384 = 544.
+#[test]
+fn latency_follows_the_path_through_the_8i6() {
+    let mut patch = Patch {
+        devices: vec![
+            device("synth", "synth_voice"),
+            device("if", "scarlett_8i6"),
+            device("spk", "speaker"),
+        ],
+        connections: vec![conn("synth", 0, "if", 0), conn("if", 2, "spk", 0)],
+        output: PortRef {
+            device: "spk".into(),
+            port: 0,
+        },
+    };
+    assert!((latency(&patch) - 160.0).abs() < 1e-9);
+
+    patch.devices.push(computer_8x6("computer"));
+    patch.connections.push(conn("if", 0, "computer", 0));
+    patch.connections.push(conn("computer", 0, "if", 7));
+    assert!((latency(&patch) - 544.0).abs() < 1e-9);
+}
+
+/// Miking a monitor doesn't change when the mic first reaches the speaker. The mic runs into the 8i6,
+/// which feeds a monitor (Line Out 1) and the tapped speaker (Line Out 2, so the tap is off the
+/// acoustic loop): AD + DA = 80 + 80 = 160 with and without the monitor's air reaching the mic,
+/// whichever input the mic is on.
+#[test]
+fn an_acoustic_loop_beside_the_tap_adds_no_latency() {
+    for input in 0..2 {
+        let mut patch = Patch {
+            devices: vec![
+                device("mic", "dynamic_mic"),
+                device("if", "scarlett_8i6"),
+                device("mon", "powered_monitor"),
+                device("spk", "speaker"),
+            ],
+            connections: vec![
+                conn("mic", 0, "if", input),
+                conn("if", 2, "mon", 0),
+                conn("if", 3, "spk", 0),
+            ],
+            output: PortRef {
+                device: "spk".into(),
+                port: 0,
+            },
+        };
+        assert_eq!(latency(&patch), 160.0, "open air, input {input}");
+        patch.connections.push(conn("mon", 0, "mic", 0));
+        assert_eq!(latency(&patch), 160.0, "monitor miked, input {input}");
+    }
+}
+
+/// Two mics, each in front of its own monitor. One mic's sound also reaches the other mic through a
+/// monitor, and that cross path counts: AD + DA + one 384-sample block + AD + DA = 704. A second lap
+/// would enter an input again, so it stops there.
+#[test]
+fn a_path_from_one_mic_to_another_counts() {
+    let patch = Patch {
+        devices: vec![
+            device("mic1", "dynamic_mic"),
+            device("mic2", "dynamic_mic"),
+            device("if", "scarlett_8i6"),
+            device("mon1", "powered_monitor"),
+            device("mon2", "powered_monitor"),
+            device("spk", "speaker"),
+        ],
+        connections: vec![
+            conn("mic1", 0, "if", 0),
+            conn("mic2", 0, "if", 1),
+            conn("if", 2, "mon1", 0),
+            conn("if", 3, "mon2", 0),
+            conn("if", 4, "spk", 0),
+            conn("mon1", 0, "mic1", 0),
+            conn("mon2", 0, "mic2", 0),
+        ],
+        output: PortRef {
+            device: "spk".into(),
+            port: 0,
+        },
+    };
+    assert_eq!(latency(&patch), 704.0);
+}
+
 /// **The acoustic feedback loop builds.** The product howlround chain —
 /// `condenser mic → 8i6 (combo in → preamp → AD → matrix → DA → Line Out 1) → powered monitor →
 /// air → mic` — is a genuine graph cycle (the 8i6's matrix is one node, so its input path and
@@ -474,7 +568,7 @@ fn built_scene_resolves_the_computer_daw() {
     let daw = scene.daw("computer").expect("the computer is a DAW");
     assert_eq!(daw.track_count(), 1, "default track_count");
     assert!(!daw.transport().is_rolling(), "boots stopped");
-    daw.transport_mut().play();
+    daw.play();
 
     // A second resolution sees the mutation persisted on the schedule's node.
     assert!(
@@ -1383,6 +1477,251 @@ fn a_narrow_computer_rejects_the_wide_send_regardless_of_order() {
                 ..
             }
         ),
+        "got {err:?}"
+    );
+}
+
+// --- Numeric limits: a bad number in a patch is an error naming where it is, never a panic. --------
+
+/// Values outside `min..=max`, plus every non-finite one.
+fn bad_values(min: f32, max: f32) -> [f32; 5] {
+    [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        min - 1.0,
+        max * 2.0 + 1.0,
+    ]
+}
+
+/// One `type_id` device `x`, tapped at output 0. Whether the tap suits the type doesn't matter to a
+/// test of values that are checked earlier.
+fn lone_device(type_id: &str) -> Patch {
+    Patch {
+        devices: vec![device("x", type_id)],
+        connections: vec![],
+        output: PortRef {
+            device: "x".into(),
+            port: 0,
+        },
+    }
+}
+
+fn config(key: &str, value: f32) -> ConfigSetting {
+    ConfigSetting {
+        key: key.into(),
+        value,
+    }
+}
+
+/// Every config of every catalog device refuses values outside its descriptor's limits, by name. No
+/// soundfont is loaded, so the guitars also prove the check runs before a node is built.
+#[test]
+fn every_config_rejects_bad_values() {
+    let mut checked = 0;
+    for desc in crate::descriptors() {
+        for c in &desc.configs {
+            for bad in bad_values(c.min, c.max) {
+                let mut patch = lone_device(&desc.type_id);
+                patch.devices[0].config = vec![config(&c.key, bad)];
+                let err = build_patch(&patch, BLOCK_LEN, rate(), 0).unwrap_err();
+                assert!(
+                    matches!(
+                        &err,
+                        BuildError::Value(
+                            ValueError::ConfigOutOfRange { device, key, .. }
+                            | ValueError::ConfigNotAnOption { device, key, .. }
+                        )
+                            if device == "x" && *key == c.key
+                    ),
+                    "{} {} = {bad}: {err:?}",
+                    desc.type_id,
+                    c.key
+                );
+                checked += 1;
+            }
+        }
+    }
+    // 8i6 (3 toggles) + 2 guitar presets + computer (3 counts) = 8 configs × 5 values.
+    assert_eq!(checked, 40, "the catalog's configs were all exercised");
+}
+
+/// The two values that used to trap the browser engine: a lane count past `u16`, and an allocation
+/// too large to make.
+#[test]
+fn oversized_computer_counts_are_errors() {
+    for (key, value) in [
+        ("usb_sends", 65_536.0),
+        ("usb_returns", 65_536.0),
+        ("track_count", 1.0e9),
+    ] {
+        let mut patch = lone_device("computer");
+        patch.devices[0].config = vec![config(key, value)];
+        let err = build_patch(&patch, BLOCK_LEN, rate(), 0).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with(&format!("device \"x\" config \"{key}\" is {value}")),
+            "got {err}"
+        );
+        // Describing the same config doesn't trap either.
+        assert!(
+            crate::describe_device("computer", &DeviceConfig::new(&patch.devices[0].config))
+                .is_some()
+        );
+    }
+}
+
+/// The advertised limits are buildable: a computer at every count's maximum builds and renders.
+#[test]
+fn a_computer_at_its_limits_builds() {
+    let limits = crate::describe_device("computer", &DeviceConfig::EMPTY)
+        .expect("computer is in the catalog")
+        .configs;
+    let mut patch = canonical_patch();
+    let mut computer = device("pc", "computer");
+    computer.config = limits.iter().map(|c| config(&c.key, c.max)).collect();
+    patch.devices.push(computer);
+    let mut scene = build_patch(&patch, BLOCK_LEN, rate(), 0).expect("the limits build");
+
+    let track_max = limits
+        .iter()
+        .find(|c| c.key == "track_count")
+        .expect("a track count")
+        .max;
+    let tracks = scene.daw("pc").expect("a DAW").track_count();
+    assert_eq!(tracks, track_max as usize);
+    assert!(peak_after_note(&mut scene, "synth", 40) > 0.1);
+}
+
+/// A selector takes only its authored options: a GM electric tone is in no acoustic guitar's list,
+/// and a value between two options is neither of them.
+#[test]
+fn a_selector_rejects_a_value_it_does_not_offer() {
+    for value in [27.0, 24.5] {
+        let mut patch = lone_device("acoustic_guitar");
+        patch.devices[0].config = vec![config("preset", value)];
+        let err = build_patch(&patch, BLOCK_LEN, rate(), 0).unwrap_err();
+        assert!(
+            matches!(err, BuildError::Value(ValueError::ConfigNotAnOption { .. })),
+            "got {err:?}"
+        );
+    }
+}
+
+/// Every param of every catalog device refuses values outside its descriptor's range, by name.
+#[test]
+fn every_param_rejects_bad_values() {
+    let mut assets = SoundFontBankLibrary::default();
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/soundfonts/TimGM6mb.sf2"
+    ))
+    .expect("the vendored TimGM6mb asset");
+    assets.insert(
+        "tim_gm_6mb",
+        engine::SoundFontBank::parse(&bytes).expect("valid GM soundfont"),
+    );
+    for desc in crate::descriptors() {
+        // The 8i6's 196 matrix crosspoints share one range; its first and last stand for the rest.
+        let crosspoint = |label: &str| label.contains(" → ");
+        let first = desc.params.iter().position(|p| crosspoint(&p.label));
+        let last = desc.params.iter().rposition(|p| crosspoint(&p.label));
+        for (i, p) in desc.params.iter().enumerate() {
+            if crosspoint(&p.label) && Some(i) != first && Some(i) != last {
+                continue;
+            }
+            for bad in bad_values(p.min, p.max) {
+                let mut patch = lone_device(&desc.type_id);
+                patch.devices[0].params = vec![ParamSetting {
+                    id: p.id,
+                    value: bad,
+                }];
+                let err =
+                    build_patch_with_assets(&patch, BLOCK_LEN, rate(), 0, &assets).unwrap_err();
+                assert!(
+                    matches!(
+                        &err,
+                        BuildError::Value(ValueError::ParamOutOfRange { device, param, .. })
+                            if device == "x" && *param == p.id
+                    ),
+                    "{} {} = {bad}: {err:?}",
+                    desc.type_id,
+                    p.label
+                );
+            }
+        }
+    }
+}
+
+/// A param sits at either end of its range, and an id the device doesn't have is still skipped.
+#[test]
+fn param_limits_are_inclusive_and_unknown_ids_are_ignored() {
+    let desc = crate::describe_device("synth_voice", &DeviceConfig::EMPTY).expect("synth");
+    let ends: [fn(&crate::ParamDescriptor) -> f32; 2] = [|p| p.min, |p| p.max];
+    for pick in ends {
+        let mut patch = canonical_patch();
+        patch.devices[0].params = desc
+            .params
+            .iter()
+            .map(|p| ParamSetting {
+                id: p.id,
+                value: pick(p),
+            })
+            .chain([ParamSetting {
+                id: 999,
+                value: f32::NAN,
+            }])
+            .collect();
+        build_patch(&patch, BLOCK_LEN, rate(), 0).expect("range ends are valid");
+    }
+}
+
+/// Each electrical value of a cable is checked, on the analog edges that use it and the digital ones
+/// that don't, and the error names both ends of the connection.
+#[test]
+fn bad_cable_values_are_errors() {
+    for connection in [0, 1] {
+        for (resistance_ohms, capacitance_farads, expected) in bad_values(0.0, 1.0e6)
+            .map(|r| (r, 1e-9, "resistance (ohms)"))
+            .into_iter()
+            .chain(bad_values(0.0, 1.0e-6).map(|c| (1.0, c, "capacitance (farads)")))
+        {
+            let mut patch = canonical_patch();
+            patch.connections[connection].cable = Some(CableSpec {
+                type_id: None,
+                resistance_ohms,
+                capacitance_farads,
+            });
+            let ends = &patch.connections[connection];
+            let err = build_patch(&patch, BLOCK_LEN, rate(), 0).unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    BuildError::Value(ValueError::CableOutOfRange { from, to, quantity, .. })
+                        if *from == ends.from && *to == ends.to && *quantity == expected
+                ),
+                "R {resistance_ohms}, C {capacitance_farads}: {err:?}"
+            );
+        }
+    }
+}
+
+/// A connection's port numbers are checked at both ends.
+#[test]
+fn connection_ports_out_of_range_are_errors() {
+    let mut patch = canonical_patch();
+    patch.connections[0].from.port = u32::MAX;
+    let err = build_patch(&patch, BLOCK_LEN, rate(), 0).unwrap_err();
+    assert!(
+        matches!(&err, BuildError::OutputPortOutOfRange { device, .. } if device == "synth"),
+        "got {err:?}"
+    );
+
+    let mut patch = canonical_patch();
+    patch.connections[0].to.port = u32::MAX;
+    let err = build_patch(&patch, BLOCK_LEN, rate(), 0).unwrap_err();
+    assert!(
+        matches!(&err, BuildError::InputPortOutOfRange { device, .. } if device == "ad"),
         "got {err:?}"
     );
 }

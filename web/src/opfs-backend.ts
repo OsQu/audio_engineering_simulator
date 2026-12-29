@@ -30,9 +30,8 @@ interface CreatableFileHandle {
 export class OpfsBackend implements TakeBackend {
   #dirName: string;
   #dir: FileSystemDirectoryHandle | null = null;
-  /** name → its sync access handle, open or opening (exclusive lock; reused across a file's lifetime).
-   *  Holding the promise makes overlapping operations share one open: a second open would be refused. */
-  #handles = new Map<string, Promise<SyncAccessHandle>>();
+  /** name → its open sync access handle (exclusive lock; reused across a file's lifetime). */
+  #handles = new Map<string, SyncAccessHandle>();
 
   constructor(dirName = "takes") {
     this.#dirName = dirName;
@@ -47,21 +46,16 @@ export class OpfsBackend implements TakeBackend {
   }
 
   /** Open (and cache) the sync access handle for `name`, creating the file if needed. */
-  #handle(name: string): Promise<SyncAccessHandle> {
+  async #handle(name: string): Promise<SyncAccessHandle> {
     const cached = this.#handles.get(name);
     if (cached) return cached;
-    const opening = this.#open(name);
-    this.#handles.set(name, opening);
-    opening.catch(() => this.#handles.delete(name)); // the next operation tries again
-    return opening;
-  }
-
-  async #open(name: string): Promise<SyncAccessHandle> {
     const dir = await this.#directory();
     const file = (await dir.getFileHandle(name, {
       create: true,
     })) as unknown as CreatableFileHandle;
-    return file.createSyncAccessHandle();
+    const handle = await file.createSyncAccessHandle();
+    this.#handles.set(name, handle);
+    return handle;
   }
 
   async create(name: string): Promise<void> {
@@ -85,10 +79,10 @@ export class OpfsBackend implements TakeBackend {
   }
 
   async remove(name: string): Promise<void> {
-    const opening = this.#handles.get(name);
-    if (opening) {
+    const handle = this.#handles.get(name);
+    if (handle) {
+      handle.close();
       this.#handles.delete(name);
-      (await opening).close();
     }
     const dir = await this.#directory();
     await dir.removeEntry(name).catch(() => {}); // absent ⇒ nothing to remove

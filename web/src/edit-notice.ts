@@ -1,5 +1,6 @@
-// What to tell the user about a dead engine and structural edits that haven't gone through, as plain data. The shared
-// EditNotice component renders these in both views; the wording and the offered actions live here.
+// What to tell the user about a dead engine and structural edits that haven't gone through, as plain
+// data. The shared EditNotice component renders these in both views; the wording and the offered actions
+// live here.
 
 import type { TopologyOutcome } from "./topology-transaction";
 

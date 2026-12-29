@@ -172,7 +172,7 @@ mod compile_and_solve {
 mod digital_seam {
     use super::super::*;
     use crate::electrical::Ohms;
-    use crate::node::TestSource;
+    use crate::node::{AdConverter, DaConverter, TestSource};
     use crate::port::{AudioFormat, DigitalFace, InputPort, OutputPort};
     use crate::signal::{BitDepth, SampleRate, Volts};
 
@@ -238,7 +238,8 @@ mod digital_seam {
         let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
         let sink = g.add(DigitalSink::new(fmt(48_000.0)));
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0); // digital tap; this test inspects the pool, never calls process
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         let sched = compile(g, 16, analog_rate(), 0).expect("valid digital chain");
 
         let sample_lanes: Vec<&Lane> = sched
@@ -389,8 +390,9 @@ mod digital_seam {
     fn rejects_non_integer_rate() {
         // 44.1 kHz does not integer-divide 384 kHz (384000 / 44100 = 8.707…).
         let mut g = Graph::new();
-        let src = g.add(DigitalSource::new(0.5, fmt(44_100.0)));
-        g.set_output(src, 0);
+        g.add(DigitalSource::new(0.5, fmt(44_100.0)));
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         let err = compile(g, 16, analog_rate(), 0).err().unwrap();
         assert!(
             matches!(err, CompileError::RateIndivisible { node: 0, .. }),
@@ -402,8 +404,9 @@ mod digital_seam {
     fn rejects_indivisible_block_len() {
         // 48 kHz ⇒ M = 8; a block of 10 isn't a multiple of 8.
         let mut g = Graph::new();
-        let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
-        g.set_output(src, 0);
+        g.add(DigitalSource::new(0.5, fmt(48_000.0)));
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         assert_eq!(
             compile(g, 10, analog_rate(), 0).err(),
             Some(CompileError::BlockLenIndivisible {
@@ -415,13 +418,49 @@ mod digital_seam {
     }
 
     #[test]
+    fn rejects_a_non_analog_output_tap() {
+        // `process` renders the tap as volts, so a digital tap must fail here rather than there.
+        let mut g = Graph::new();
+        let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
+        g.set_output(src, 0);
+        assert_eq!(
+            compile(g, 16, analog_rate(), 0).err(),
+            Some(CompileError::OutputTapNotAnalog { node: 0, port: 0 })
+        );
+    }
+
+    #[test]
+    fn rejects_a_converter_at_the_analog_rate() {
+        // A 384 kHz converter on the 384 kHz analog clock: M = 1, so its filter would have to cut off
+        // at 0.5 / M = 0.5 cycles/sample, the analog Nyquist itself. Both directions share the design.
+        let rate = SampleRate::new(384_000.0);
+        let (bits, reference, z) = (BitDepth::new(24), Volts::new(1.0), Ohms::new(150.0));
+        let expected = Some(CompileError::NotOversampled {
+            node: 0,
+            rate_hz: 384_000.0,
+        });
+
+        let mut g = Graph::new();
+        g.add(AdConverter::new(rate, bits, reference, z));
+        let atap = g.add(TestSource::new(Volts::new(1.0), z));
+        g.set_output(atap, 0);
+        assert_eq!(compile(g, 16, analog_rate(), 0).err(), expected);
+
+        let mut g = Graph::new();
+        let da = g.add(DaConverter::new(rate, bits, reference, z));
+        g.set_output(da, 0);
+        assert_eq!(compile(g, 16, analog_rate(), 0).err(), expected);
+    }
+
+    #[test]
     fn rejects_clock_crossing() {
         // Both ends digital (domain matches) but at different rates ⇒ a resample, deferred.
         let mut g = Graph::new();
         let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
         let sink = g.add(DigitalSink::new(fmt(96_000.0)));
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0);
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         assert_eq!(
             compile(g, 16, analog_rate(), 0).err(),
             Some(CompileError::ClockCrossingUnsupported {
@@ -1762,6 +1801,117 @@ mod delayed_edges {
     }
 }
 
+/// **Path latency** — what `group_delay_samples` reports: the longest path to the output tap, with one
+/// block per delayed edge on it. Every converter here has the default 161-tap FIR, a group delay of
+/// (161 − 1)/2 = 80 analog samples.
+mod path_latency {
+    use super::super::*;
+    use crate::electrical::Ohms;
+    use crate::node::{AdConverter, DaConverter, Matrix, PassiveSum, TestSource};
+    use crate::signal::{BitDepth, SampleRate};
+    use crate::test_util::rate;
+    use approx::assert_relative_eq;
+
+    const BLOCK: usize = 16;
+
+    fn fs() -> SampleRate {
+        SampleRate::new(48_000.0)
+    }
+    fn source() -> TestSource {
+        TestSource::new(Volts::new(1.0), Ohms::new(150.0))
+    }
+    fn ad() -> AdConverter {
+        AdConverter::new(fs(), BitDepth::new(24), Volts::new(1.0), Ohms::new(1e4))
+    }
+    fn da() -> DaConverter {
+        DaConverter::new(fs(), BitDepth::new(24), Volts::new(1.0), Ohms::new(150.0))
+    }
+    fn matrix(n: usize) -> Matrix {
+        Matrix::new(fs(), BitDepth::new(24), n, n, vec![1.0; n * n])
+    }
+    fn sum(inputs: usize) -> PassiveSum {
+        PassiveSum::new(vec![InputZ::new(Ohms::new(1e4)); inputs], Ohms::new(150.0))
+    }
+    fn latency(g: Graph) -> f64 {
+        compile(g, BLOCK, rate(), 0)
+            .expect("compiles")
+            .group_delay_samples()
+    }
+
+    /// A two-channel interface: two ADs into a matrix into two DAs, tapped at the first DA. The path
+    /// is AD + DA = 80 + 80 = 160. Summing all four converters would give 320.
+    #[test]
+    fn parallel_converters_do_not_add_up() {
+        let mut g = Graph::new();
+        let mx = g.add(matrix(2));
+        for ch in 0..2 {
+            let (src, ad, da) = (g.add(source()), g.add(ad()), g.add(da()));
+            g.connect_ideal(src, 0, ad, 0);
+            g.connect_ideal(ad, 0, mx, ch);
+            g.connect_ideal(mx, ch, da, 0);
+            if ch == 0 {
+                g.set_output(da, 0);
+            }
+        }
+        assert_relative_eq!(latency(g), 160.0);
+    }
+
+    /// A dry wire and a converter round trip meet at a mixer: the longer branch counts,
+    /// max(0, 80 + 80) = 160.
+    #[test]
+    fn the_longest_branch_into_a_mixer_counts() {
+        let mut g = Graph::new();
+        let (src, ad, da, mix) = (g.add(source()), g.add(ad()), g.add(da()), g.add(sum(2)));
+        g.connect_ideal(src, 0, mix, 0);
+        g.connect_ideal(src, 0, ad, 0);
+        g.connect_ideal(ad, 0, da, 0);
+        g.connect_ideal(da, 0, mix, 1);
+        g.set_output(mix, 0);
+        assert_relative_eq!(latency(g), 160.0);
+    }
+
+    /// source → AD → (delayed) → DA: 80 + one 16-sample block + 80 = 176.
+    #[test]
+    fn a_delayed_edge_adds_one_block() {
+        let mut g = Graph::new();
+        let (src, ad, da) = (g.add(source()), g.add(ad()), g.add(da()));
+        g.connect_ideal(src, 0, ad, 0);
+        g.connect_delayed(ad, 0, da, 0);
+        g.set_output(da, 0);
+        assert_relative_eq!(latency(g), 176.0);
+    }
+
+    /// The interface ↔ computer round trip: AD → matrix → computer → (delayed) → the same matrix → DA.
+    /// The signal passes the matrix twice, on different ports: 80 + 16 + 80 = 176.
+    #[test]
+    fn a_round_trip_through_a_shared_matrix_counts_its_block() {
+        let mut g = Graph::new();
+        let (src, ad, da) = (g.add(source()), g.add(ad()), g.add(da()));
+        let (mx, computer) = (g.add(matrix(2)), g.add(matrix(1)));
+        g.connect_ideal(src, 0, ad, 0);
+        g.connect_ideal(ad, 0, mx, 0);
+        g.connect_ideal(mx, 1, computer, 0);
+        g.connect_delayed(computer, 0, mx, 1);
+        g.connect_ideal(mx, 0, da, 0);
+        g.set_output(da, 0);
+        assert_relative_eq!(latency(g), 176.0);
+    }
+
+    /// The tap feeds back into its own chain through a delayed edge. The sound first reaches the tap
+    /// after AD + DA = 160; what recirculates afterwards is feedback, not latency.
+    #[test]
+    fn feedback_from_the_tap_does_not_count() {
+        let mut g = Graph::new();
+        let (src, mix, ad, da) = (g.add(source()), g.add(sum(2)), g.add(ad()), g.add(da()));
+        g.connect_ideal(src, 0, mix, 0);
+        g.connect_ideal(mix, 0, ad, 0);
+        g.connect_ideal(ad, 0, da, 0);
+        g.connect_delayed(da, 0, mix, 1);
+        g.set_output(da, 0);
+        assert_relative_eq!(latency(g), 160.0);
+    }
+}
+
 /// **Acoustic feedback** — the air hop is delay-eligible, so `compile` auto-breaks an
 /// acoustic feedback loop by delaying the **acoustic** edge (preferring it over any digital edge on
 /// the same cycle, since the air physically carries the latency). Howlround then emerges from the
@@ -2236,7 +2386,8 @@ mod acoustic_seam {
         let src = g.add(AcousticSource::new(Pascals::new(1.0)));
         let sink = g.add(AcousticSink::new());
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0); // acoustic tap; this test only inspects the pool, never calls process
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         let sched = compile(g, 16, analog_rate(), 0).expect("valid acoustic chain");
 
         let pressure_lanes: Vec<&Lane> = sched
@@ -2293,7 +2444,8 @@ mod acoustic_seam {
         let src = g.add(AcousticSource::new(Pascals::new(1.0)));
         let sink = g.add(AnalogSink::new());
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0);
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         assert_eq!(
             compile(g, 16, analog_rate(), 0).err(),
             Some(CompileError::DomainMismatch {

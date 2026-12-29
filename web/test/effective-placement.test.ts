@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveEffectivePlacement } from "../src/effective-placement";
+import { misfitGear, resolveEffectivePlacement } from "../src/effective-placement";
 import { CATALOG, studioScene } from "./fixtures/resolver-contract";
 
 describe("effective placement", () => {
@@ -59,6 +59,10 @@ describe("effective placement", () => {
       kind: "unresolved",
       diagnostic: "invalid-rack-slot",
     });
+    expect(misfitGear(invalidSlot, CATALOG)).toBe(
+      'device "mounted-front" doesn\'t fit its rack slot',
+    );
+    expect(misfitGear(studioScene, CATALOG)).toBeUndefined();
   });
 
   it("resolves a room-less scene through its flat workbench placement", () => {

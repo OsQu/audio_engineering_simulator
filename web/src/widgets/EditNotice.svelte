@@ -1,6 +1,7 @@
 <script lang="ts">
-  // A dead engine and structural edits that haven't gone through, with what the user can do about them. Mounted by both view
-  // roots so a failure looks and behaves the same in the studio and on the bench, outside any menu.
+  // A dead engine and structural edits that haven't gone through, with what the user can do about them.
+  // Mounted by both view roots so a failure looks and behaves the same in the studio and on the bench,
+  // outside any menu.
   import { editNotices, type EditNoticeAction } from "../edit-notice";
   import type { PatchController } from "../patch-controller.svelte";
   import type { SceneSession } from "../session.svelte";

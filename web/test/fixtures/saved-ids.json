@@ -1,0 +1,492 @@
+{
+  "schemaVersion": 18,
+  "devices": {
+    "synth_voice": {
+      "params": {
+        "0": "Level",
+        "1": "Attack",
+        "2": "Decay",
+        "3": "Sustain",
+        "4": "Release",
+        "5": "Power"
+      },
+      "inputs": {
+        "0": "MIDI"
+      },
+      "outputs": {
+        "0": "Out"
+      },
+      "configs": {}
+    },
+    "midi_controller": {
+      "params": {},
+      "inputs": {
+        "0": "MIDI In"
+      },
+      "outputs": {
+        "0": "MIDI Out"
+      },
+      "configs": {}
+    },
+    "electric_guitar": {
+      "params": {
+        "0": "Power"
+      },
+      "inputs": {
+        "0": "MIDI"
+      },
+      "outputs": {
+        "0": "Out"
+      },
+      "configs": {
+        "preset": "Preset"
+      }
+    },
+    "acoustic_guitar": {
+      "params": {
+        "0": "Power",
+        "1": "Volume"
+      },
+      "inputs": {
+        "0": "MIDI"
+      },
+      "outputs": {
+        "0": "Air"
+      },
+      "configs": {
+        "preset": "Preset"
+      }
+    },
+    "vox": {
+      "params": {
+        "0": "Loudness",
+        "1": "Pitch"
+      },
+      "inputs": {},
+      "outputs": {
+        "0": "Air"
+      },
+      "configs": {}
+    },
+    "condenser_mic": {
+      "params": {},
+      "inputs": {
+        "0": "Capsule"
+      },
+      "outputs": {
+        "0": "Out"
+      },
+      "configs": {}
+    },
+    "dynamic_mic": {
+      "params": {},
+      "inputs": {
+        "0": "Capsule"
+      },
+      "outputs": {
+        "0": "Out"
+      },
+      "configs": {}
+    },
+    "gain_stage": {
+      "params": {
+        "0": "Gain",
+        "1": "Power"
+      },
+      "inputs": {
+        "0": "In"
+      },
+      "outputs": {
+        "0": "Out"
+      },
+      "configs": {}
+    },
+    "three_band_eq": {
+      "params": {},
+      "inputs": {
+        "0": "In"
+      },
+      "outputs": {
+        "0": "Out"
+      },
+      "configs": {}
+    },
+    "ad_converter": {
+      "params": {
+        "0": "Power"
+      },
+      "inputs": {
+        "0": "Analog In"
+      },
+      "outputs": {
+        "0": "Digital Out"
+      },
+      "configs": {}
+    },
+    "da_converter": {
+      "params": {
+        "0": "Power"
+      },
+      "inputs": {
+        "0": "Digital In"
+      },
+      "outputs": {
+        "0": "Analog Out"
+      },
+      "configs": {}
+    },
+    "speaker": {
+      "params": {},
+      "inputs": {
+        "0": "In"
+      },
+      "outputs": {
+        "0": "Tap"
+      },
+      "configs": {}
+    },
+    "powered_monitor": {
+      "params": {
+        "0": "Volume"
+      },
+      "inputs": {
+        "0": "In"
+      },
+      "outputs": {
+        "0": "Air"
+      },
+      "configs": {}
+    },
+    "channel_strip": {
+      "params": {
+        "0": "Input Gain",
+        "1": "Input Power",
+        "2": "Output Gain",
+        "3": "Output Power"
+      },
+      "inputs": {
+        "0": "In"
+      },
+      "outputs": {
+        "0": "Out"
+      },
+      "configs": {}
+    },
+    "vu_meter": {
+      "params": {},
+      "inputs": {
+        "0": "In"
+      },
+      "outputs": {
+        "0": "Thru"
+      },
+      "configs": {}
+    },
+    "luma_leveler": {
+      "params": {
+        "0": "Peak Reduction",
+        "1": "Gain",
+        "2": "Limit",
+        "3": "Power"
+      },
+      "inputs": {
+        "0": "Line In"
+      },
+      "outputs": {
+        "0": "Line Out"
+      },
+      "configs": {}
+    },
+    "digital_meter": {
+      "params": {},
+      "inputs": {
+        "0": "In"
+      },
+      "outputs": {
+        "0": "Thru"
+      },
+      "configs": {}
+    },
+    "scarlett_8i6": {
+      "params": {
+        "0": "Gain 1",
+        "1": "Pad 1",
+        "2": "Air 1",
+        "3": "Gain 2",
+        "4": "Pad 2",
+        "5": "Air 2",
+        "6": "Phones 1",
+        "7": "Phones 2",
+        "8": "Pre 1 → USB 1",
+        "9": "Pre 1 → USB 2",
+        "10": "Pre 1 → USB 3",
+        "11": "Pre 1 → USB 4",
+        "12": "Pre 1 → USB 5",
+        "13": "Pre 1 → USB 6",
+        "14": "Pre 1 → USB 7",
+        "15": "Pre 1 → USB 8",
+        "16": "Pre 1 → Line 1",
+        "17": "Pre 1 → Line 2",
+        "18": "Pre 1 → Line 3",
+        "19": "Pre 1 → Line 4",
+        "20": "Pre 1 → SPDIF L",
+        "21": "Pre 1 → SPDIF R",
+        "22": "Pre 2 → USB 1",
+        "23": "Pre 2 → USB 2",
+        "24": "Pre 2 → USB 3",
+        "25": "Pre 2 → USB 4",
+        "26": "Pre 2 → USB 5",
+        "27": "Pre 2 → USB 6",
+        "28": "Pre 2 → USB 7",
+        "29": "Pre 2 → USB 8",
+        "30": "Pre 2 → Line 1",
+        "31": "Pre 2 → Line 2",
+        "32": "Pre 2 → Line 3",
+        "33": "Pre 2 → Line 4",
+        "34": "Pre 2 → SPDIF L",
+        "35": "Pre 2 → SPDIF R",
+        "36": "Line 3 → USB 1",
+        "37": "Line 3 → USB 2",
+        "38": "Line 3 → USB 3",
+        "39": "Line 3 → USB 4",
+        "40": "Line 3 → USB 5",
+        "41": "Line 3 → USB 6",
+        "42": "Line 3 → USB 7",
+        "43": "Line 3 → USB 8",
+        "44": "Line 3 → Line 1",
+        "45": "Line 3 → Line 2",
+        "46": "Line 3 → Line 3",
+        "47": "Line 3 → Line 4",
+        "48": "Line 3 → SPDIF L",
+        "49": "Line 3 → SPDIF R",
+        "50": "Line 4 → USB 1",
+        "51": "Line 4 → USB 2",
+        "52": "Line 4 → USB 3",
+        "53": "Line 4 → USB 4",
+        "54": "Line 4 → USB 5",
+        "55": "Line 4 → USB 6",
+        "56": "Line 4 → USB 7",
+        "57": "Line 4 → USB 8",
+        "58": "Line 4 → Line 1",
+        "59": "Line 4 → Line 2",
+        "60": "Line 4 → Line 3",
+        "61": "Line 4 → Line 4",
+        "62": "Line 4 → SPDIF L",
+        "63": "Line 4 → SPDIF R",
+        "64": "Line 5 → USB 1",
+        "65": "Line 5 → USB 2",
+        "66": "Line 5 → USB 3",
+        "67": "Line 5 → USB 4",
+        "68": "Line 5 → USB 5",
+        "69": "Line 5 → USB 6",
+        "70": "Line 5 → USB 7",
+        "71": "Line 5 → USB 8",
+        "72": "Line 5 → Line 1",
+        "73": "Line 5 → Line 2",
+        "74": "Line 5 → Line 3",
+        "75": "Line 5 → Line 4",
+        "76": "Line 5 → SPDIF L",
+        "77": "Line 5 → SPDIF R",
+        "78": "Line 6 → USB 1",
+        "79": "Line 6 → USB 2",
+        "80": "Line 6 → USB 3",
+        "81": "Line 6 → USB 4",
+        "82": "Line 6 → USB 5",
+        "83": "Line 6 → USB 6",
+        "84": "Line 6 → USB 7",
+        "85": "Line 6 → USB 8",
+        "86": "Line 6 → Line 1",
+        "87": "Line 6 → Line 2",
+        "88": "Line 6 → Line 3",
+        "89": "Line 6 → Line 4",
+        "90": "Line 6 → SPDIF L",
+        "91": "Line 6 → SPDIF R",
+        "92": "SPDIF L → USB 1",
+        "93": "SPDIF L → USB 2",
+        "94": "SPDIF L → USB 3",
+        "95": "SPDIF L → USB 4",
+        "96": "SPDIF L → USB 5",
+        "97": "SPDIF L → USB 6",
+        "98": "SPDIF L → USB 7",
+        "99": "SPDIF L → USB 8",
+        "100": "SPDIF L → Line 1",
+        "101": "SPDIF L → Line 2",
+        "102": "SPDIF L → Line 3",
+        "103": "SPDIF L → Line 4",
+        "104": "SPDIF L → SPDIF L",
+        "105": "SPDIF L → SPDIF R",
+        "106": "SPDIF R → USB 1",
+        "107": "SPDIF R → USB 2",
+        "108": "SPDIF R → USB 3",
+        "109": "SPDIF R → USB 4",
+        "110": "SPDIF R → USB 5",
+        "111": "SPDIF R → USB 6",
+        "112": "SPDIF R → USB 7",
+        "113": "SPDIF R → USB 8",
+        "114": "SPDIF R → Line 1",
+        "115": "SPDIF R → Line 2",
+        "116": "SPDIF R → Line 3",
+        "117": "SPDIF R → Line 4",
+        "118": "SPDIF R → SPDIF L",
+        "119": "SPDIF R → SPDIF R",
+        "120": "DAW 1 → USB 1",
+        "121": "DAW 1 → USB 2",
+        "122": "DAW 1 → USB 3",
+        "123": "DAW 1 → USB 4",
+        "124": "DAW 1 → USB 5",
+        "125": "DAW 1 → USB 6",
+        "126": "DAW 1 → USB 7",
+        "127": "DAW 1 → USB 8",
+        "128": "DAW 1 → Line 1",
+        "129": "DAW 1 → Line 2",
+        "130": "DAW 1 → Line 3",
+        "131": "DAW 1 → Line 4",
+        "132": "DAW 1 → SPDIF L",
+        "133": "DAW 1 → SPDIF R",
+        "134": "DAW 2 → USB 1",
+        "135": "DAW 2 → USB 2",
+        "136": "DAW 2 → USB 3",
+        "137": "DAW 2 → USB 4",
+        "138": "DAW 2 → USB 5",
+        "139": "DAW 2 → USB 6",
+        "140": "DAW 2 → USB 7",
+        "141": "DAW 2 → USB 8",
+        "142": "DAW 2 → Line 1",
+        "143": "DAW 2 → Line 2",
+        "144": "DAW 2 → Line 3",
+        "145": "DAW 2 → Line 4",
+        "146": "DAW 2 → SPDIF L",
+        "147": "DAW 2 → SPDIF R",
+        "148": "DAW 3 → USB 1",
+        "149": "DAW 3 → USB 2",
+        "150": "DAW 3 → USB 3",
+        "151": "DAW 3 → USB 4",
+        "152": "DAW 3 → USB 5",
+        "153": "DAW 3 → USB 6",
+        "154": "DAW 3 → USB 7",
+        "155": "DAW 3 → USB 8",
+        "156": "DAW 3 → Line 1",
+        "157": "DAW 3 → Line 2",
+        "158": "DAW 3 → Line 3",
+        "159": "DAW 3 → Line 4",
+        "160": "DAW 3 → SPDIF L",
+        "161": "DAW 3 → SPDIF R",
+        "162": "DAW 4 → USB 1",
+        "163": "DAW 4 → USB 2",
+        "164": "DAW 4 → USB 3",
+        "165": "DAW 4 → USB 4",
+        "166": "DAW 4 → USB 5",
+        "167": "DAW 4 → USB 6",
+        "168": "DAW 4 → USB 7",
+        "169": "DAW 4 → USB 8",
+        "170": "DAW 4 → Line 1",
+        "171": "DAW 4 → Line 2",
+        "172": "DAW 4 → Line 3",
+        "173": "DAW 4 → Line 4",
+        "174": "DAW 4 → SPDIF L",
+        "175": "DAW 4 → SPDIF R",
+        "176": "DAW 5 → USB 1",
+        "177": "DAW 5 → USB 2",
+        "178": "DAW 5 → USB 3",
+        "179": "DAW 5 → USB 4",
+        "180": "DAW 5 → USB 5",
+        "181": "DAW 5 → USB 6",
+        "182": "DAW 5 → USB 7",
+        "183": "DAW 5 → USB 8",
+        "184": "DAW 5 → Line 1",
+        "185": "DAW 5 → Line 2",
+        "186": "DAW 5 → Line 3",
+        "187": "DAW 5 → Line 4",
+        "188": "DAW 5 → SPDIF L",
+        "189": "DAW 5 → SPDIF R",
+        "190": "DAW 6 → USB 1",
+        "191": "DAW 6 → USB 2",
+        "192": "DAW 6 → USB 3",
+        "193": "DAW 6 → USB 4",
+        "194": "DAW 6 → USB 5",
+        "195": "DAW 6 → USB 6",
+        "196": "DAW 6 → USB 7",
+        "197": "DAW 6 → USB 8",
+        "198": "DAW 6 → Line 1",
+        "199": "DAW 6 → Line 2",
+        "200": "DAW 6 → Line 3",
+        "201": "DAW 6 → Line 4",
+        "202": "DAW 6 → SPDIF L",
+        "203": "DAW 6 → SPDIF R",
+        "204": "Monitor",
+        "205": "Power"
+      },
+      "inputs": {
+        "0": "In 1",
+        "1": "In 2",
+        "2": "Line In 3",
+        "3": "Line In 4",
+        "4": "Line In 5",
+        "5": "Line In 6",
+        "6": "S/PDIF In",
+        "7": "USB In",
+        "8": "MIDI In"
+      },
+      "outputs": {
+        "0": "USB Out",
+        "1": "S/PDIF Out",
+        "2": "Line Out 1",
+        "3": "Line Out 2",
+        "4": "Line Out 3",
+        "5": "Line Out 4",
+        "6": "Phones 1",
+        "7": "Phones 2",
+        "8": "MIDI Out"
+      },
+      "configs": {
+        "inst1": "Inst 1",
+        "inst2": "Inst 2",
+        "phantom": "48V"
+      }
+    },
+    "computer": {
+      "params": {
+        "0": "Track 1 → Return 1",
+        "1": "Track 1 → Return 2"
+      },
+      "inputs": {
+        "0": "USB In"
+      },
+      "outputs": {
+        "0": "USB Out"
+      },
+      "configs": {
+        "usb_sends": "USB sends",
+        "usb_returns": "USB returns",
+        "track_count": "Tracks"
+      }
+    },
+    "computer (2 tracks, 6 returns)": {
+      "params": {
+        "0": "Track 1 → Return 1",
+        "1": "Track 1 → Return 2",
+        "2": "Track 1 → Return 3",
+        "3": "Track 1 → Return 4",
+        "4": "Track 1 → Return 5",
+        "5": "Track 1 → Return 6",
+        "6": "Track 2 → Return 1",
+        "7": "Track 2 → Return 2",
+        "8": "Track 2 → Return 3",
+        "9": "Track 2 → Return 4",
+        "10": "Track 2 → Return 5",
+        "11": "Track 2 → Return 6"
+      },
+      "inputs": {
+        "0": "USB In"
+      },
+      "outputs": {
+        "0": "USB Out"
+      },
+      "configs": {
+        "usb_sends": "USB sends",
+        "usb_returns": "USB returns",
+        "track_count": "Tracks"
+      }
+    }
+  }
+}

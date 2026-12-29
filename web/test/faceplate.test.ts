@@ -1,26 +1,23 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { DeviceDescriptor, ParamDescriptor } from "../src/catalog";
+import { focusSurfaceOf } from "../src/focus";
+import { rustDescriptor } from "./fixtures/engine-contract";
 
 // Guardrail for bespoke faceplates: a device that authors its own component(s) must place **every**
-// exposed param and port (else a control/jack is unreachable) and reference **only** valid ids (a stray
-// id would render nothing). The vitest runner is node-only, so it can't mount the Svelte component;
-// instead this statically scans the surface source(s) for the ids its bound widgets
-// (Control/Socket/Reading/ConfigSwitch) reference and checks them against the device's exposed face.
+// exposed param, port and config key (else a control/jack is unreachable) and reference **only** ids
+// that exist (a stray id renders nothing). The vitest runner is node-only, so it can't mount the
+// Svelte component; instead this statically scans the surface source(s) for the ids their bound widgets
+// (Control/Socket/ConfigSwitch…) reference and checks them against the face the Rust catalog exposes.
 //
-// **Declared coverage across surfaces.** A param may be placed on the
-// in-world faceplate *or* on the device's focus surface, so a device declares its surfaces here and the
-// test **unions** the ids scanned from all of them. Some surfaces render params from **data** (the
-// routing-matrix grid derives its cells from the crosspoint params), so their ids aren't literal
-// in the source; such a surface additionally **declares** the id range it covers (`declaredParams`),
-// unioned with the literal scans. The union must still cover the full param face.
-//
-// The expected faces mirror the Rust catalog entries (guarded on the Rust side by
-// `catalog_aligns_with_exposed_face`); positional-id churn means this manifest is updated whenever a
-// device's face changes (SCHEMA_VERSION bumps in lockstep).
+// A param may be placed on the in-world faceplate *or* on the device's focus surface, so coverage is
+// checked over both. Crosspoint params aren't literal in any source: a surface that embeds
+// `RoutingGrid` places all of them, because the grid derives its cells from the params whose label
+// reads "input → output".
 
-/** Param ids a source places via Control/Reading (bound param/readout widgets) with a **literal** id. */
+/** Param ids a source places via Control with a **literal** id. */
 function literalParamIds(src: string): number[] {
-  return [...src.matchAll(/<(?:Control|Reading)\b[^>]*?\bid=\{(\d+)\}/g)]
+  return [...src.matchAll(/<Control\b[^>]*?\bid=\{(\d+)\}/g)]
     .map((m) => Number(m[1]))
     .sort((a, b) => a - b);
 }
@@ -45,102 +42,153 @@ function configKeys(src: string): string[] {
     .sort();
 }
 
-function surfaceSource(file: string): string {
-  return readFileSync(new URL(`../src/widgets/${file}`, import.meta.url), "utf8");
+const read = (path: string): string =>
+  readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+const surfaceSource = (component: string): string => read(`widgets/${component}.svelte`);
+
+/** A component registry in device-ui.ts, which imports Svelte and so can't be loaded here. */
+function registry(name: string): Map<string, string> {
+  const body = read("device-ui.ts").match(new RegExp(`const ${name}\\b[^{]*\\{([^}]*)\\}`))?.[1];
+  if (!body) throw new Error(`device-ui.ts has no ${name} registry`);
+  return new Map([...body.matchAll(/"?([\w-]+)"?: (\w+),/g)].map((m) => [m[1], m[2]]));
+}
+const FACEPLATES = registry("FACEPLATES");
+const FOCUS_COMPONENTS = registry("FOCUS_COMPONENTS");
+
+/** Every source a device's own surfaces are drawn from: its faceplate, plus any focus surface. */
+function surfacesOf(typeId: string): string[] {
+  const focus = FOCUS_COMPONENTS.get(focusSurfaceOf(typeId) ?? "");
+  return [FACEPLATES.get(typeId), focus].flatMap((c) => (c ? [surfaceSource(c)] : []));
 }
 
-const range = (lo: number, hi: number): number[] =>
-  Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
-const uniqSorted = (ns: number[]): number[] => [...new Set(ns)].sort((a, b) => a - b);
+const uniqSorted = <T>(items: T[]): T[] => [...new Set(items)].sort();
+const isCrosspoint = (p: ParamDescriptor): boolean => p.label.includes("→");
+const inputs = (d: DeviceDescriptor) => d.ports.filter((p) => p.direction === "input");
+const outputs = (d: DeviceDescriptor) => d.ports.filter((p) => p.direction === "output");
 
-describe("Scarlett 8i6 surfaces place its full exposed face", () => {
-  // The registered surfaces for the 8i6, and the ids each covers.
-  const faceplate = surfaceSource("Scarlett8i6.svelte");
-  const focus = surfaceSource("FocusriteControl.svelte");
-  // The full-8i6 206-param face: 0 Gain1 · 1 Pad1 · 2 Air1 · 3 Gain2 · 4 Pad2 · 5 Air2 · 6 Phones1 ·
-  // 7 Phones2 · 8–203 matrix crosspoints (14×14) · 204 Monitor · 205 Power.
-  const CROSSPOINTS = range(8, 203); // rendered as a data grid (RoutingGrid) in the focus surface
+/** What each of `ids` is called on the device, so an id that now means something else is visible. */
+const labels = (items: { id: number; label: string }[], ids: number[]): (string | undefined)[] =>
+  ids.map((id) => items.find((item) => item.id === id)?.label);
 
-  it("covers every param across faceplate ∪ focus (literal) ∪ the declared crosspoint grid", () => {
-    const covered = uniqSorted([
-      ...literalParamIds(faceplate), // gains 0/3, phones 6/7, monitor 204, power 205
-      ...literalParamIds(focus), // pad/air 1,2,4,5
-      ...CROSSPOINTS, // 8–203, declared (data-rendered grid)
+describe.each([
+  ...FACEPLATES,
+])("%s surfaces (%s) place its full exposed face", (typeId, component) => {
+  const desc = rustDescriptor(typeId);
+  const surfaces = surfacesOf(typeId);
+  const faceplate = surfaceSource(component);
+
+  it("every param", () => {
+    const placed = surfaces.flatMap(literalParamIds);
+    const grid = surfaces.some((src) => src.includes("<RoutingGrid"));
+    const missing = desc.params.filter((p) => !placed.includes(p.id) && !(grid && isCrosspoint(p)));
+    expect(missing.map((p) => p.label)).toEqual([]);
+  });
+
+  it("every port, exactly once, on the faceplate", () => {
+    expect(portIds(faceplate, "input")).toEqual(inputs(desc).map((p) => p.id));
+    expect(portIds(faceplate, "output")).toEqual(outputs(desc).map((p) => p.id));
+  });
+
+  // A `count` config is a size the app writes itself (the computer's lanes and tracks), so no surface draws it.
+  it("every config key", () => {
+    expect(uniqSorted(surfaces.flatMap(configKeys))).toEqual(
+      uniqSorted(desc.configs.filter((c) => c.kind !== "count").map((c) => c.key)),
+    );
+  });
+
+  it("no param that doesn't exist", () => {
+    // Devices can share a component that shows some controls for only one of them (the guitars).
+    const sharing = [...FACEPLATES].filter(([, c]) => c === component).map(([id]) => id);
+    const known = sharing.flatMap((id) => rustDescriptor(id).params.map((p) => p.id));
+    expect(surfaces.flatMap(literalParamIds).filter((id) => !known.includes(id))).toEqual([]);
+  });
+});
+
+// Coverage can't tell two swapped ids apart, so these pin what each literal id is for.
+describe("literal ids mean what the surface draws around them", () => {
+  const params = (typeId: string, component: string) =>
+    labels(rustDescriptor(typeId).params, literalParamIds(surfaceSource(component)));
+
+  it("Scarlett 8i6", () => {
+    const desc = rustDescriptor("scarlett_8i6");
+    expect(params("scarlett_8i6", "Scarlett8i6")).toEqual([
+      "Gain 1",
+      "Gain 2",
+      "Phones 1",
+      "Phones 2",
+      "Monitor",
+      "Power",
     ]);
-    expect(covered).toEqual(range(0, 205));
-  });
-
-  it("places every input exactly once on the faceplate (2 combo, 4 line, S/PDIF, USB, MIDI)", () => {
-    expect(portIds(faceplate, "input")).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  });
-
-  it("places every output exactly once on the faceplate (USB, S/PDIF, 4 line, 2 phones, MIDI)", () => {
-    expect(portIds(faceplate, "output")).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  });
-
-  it("covers every structural config key: INST in the focus surface, the global 48V on the faceplate", () => {
-    // INST is software-controlled (Focusrite Control); 48V is a real front-panel button, so the
-    // faceplate carries its interactive `ConfigButton` — one key, both preamps (the Rust entry's
-    // shared `phantom`). The union is the 8i6's full config face.
-    expect(configKeys(focus)).toEqual(["inst1", "inst2"]);
-    expect(configKeys(faceplate)).toEqual(["phantom"]);
-    expect([...configKeys(faceplate), ...configKeys(focus)].sort()).toEqual([
-      "inst1",
-      "inst2",
-      "phantom",
+    expect(params("scarlett_8i6", "FocusriteControl")).toEqual([
+      "Pad 1",
+      "Air 1",
+      "Pad 2",
+      "Air 2",
+    ]);
+    expect(inputs(desc).map((p) => p.label)).toEqual([
+      "In 1",
+      "In 2",
+      "Line In 3",
+      "Line In 4",
+      "Line In 5",
+      "Line In 6",
+      "S/PDIF In",
+      "USB In",
+      "MIDI In",
+    ]);
+    expect(outputs(desc).map((p) => p.label)).toEqual([
+      "USB Out",
+      "S/PDIF Out",
+      "Line Out 1",
+      "Line Out 2",
+      "Line Out 3",
+      "Line Out 4",
+      "Phones 1",
+      "Phones 2",
+      "MIDI Out",
     ]);
   });
-});
 
-describe("Computer surfaces place its full exposed face", () => {
-  const faceplate = surfaceSource("Computer.svelte");
-  const focus = surfaceSource("ComputerMixer.svelte");
-  // The computer's param face is entirely the track → return crossbar crosspoints (T×M, config-sized),
-  // **data-rendered** by RoutingGrid on the DAW mixer focus surface — so neither surface places a literal
-  // param control (the faceplate is meters + jacks; the mixer is transport + track strips + the grid).
-  // The exact crosspoint count is config-driven, so it isn't asserted here — the Rust side
-  // (`catalog_aligns_with_exposed_face`) owns the face; this guards only against stray literal ids.
-
-  it("places no literal param controls — every param is a crossbar crosspoint via RoutingGrid", () => {
-    expect(literalParamIds(faceplate)).toEqual([]);
-    expect(literalParamIds(focus)).toEqual([]);
+  it("the rings around the 8i6's gain knobs read the input peaks", () => {
+    const ids = [...surfaceSource("Scarlett8i6").matchAll(/handle\.reading\((\d+)\)/g)];
+    expect(
+      labels(
+        rustDescriptor("scarlett_8i6").readouts,
+        ids.map((m) => Number(m[1])),
+      ),
+    ).toEqual(["In 1 Peak", "In 2 Peak"]);
   });
 
-  it("places the USB input (the send bus) on the faceplate", () => {
-    expect(portIds(faceplate, "input")).toEqual([0]);
+  it("the 8i6's 48V is a front-panel button; INST lives in Focusrite Control", () => {
+    expect(configKeys(surfaceSource("Scarlett8i6"))).toEqual(["phantom"]);
+    expect(configKeys(surfaceSource("FocusriteControl"))).toEqual(["inst1", "inst2"]);
   });
 
-  it("places the USB output (the return bus) on the faceplate", () => {
-    expect(portIds(faceplate, "output")).toEqual([0]);
-  });
-});
-
-describe("Guitar surfaces place their carrier-specific faces", () => {
-  const faceplate = surfaceSource("Guitar.svelte");
-  const focus = surfaceSource("GuitarFocus.svelte");
-
-  it("binds the structural preset selector on both the physical and focus surfaces", () => {
-    expect(configKeys(faceplate)).toEqual(["preset"]);
-    expect(configKeys(focus)).toEqual(["preset"]);
+  it("synth voice", () => {
+    expect(params("synth_voice", "SynthVoice")).toEqual([
+      "Level",
+      "Attack",
+      "Decay",
+      "Sustain",
+      "Release",
+      "Power",
+    ]);
   });
 
-  it("places MIDI in and the one carrier output, plus both possible chassis controls", () => {
-    // Electric exposes param 0 (DA power); acoustic exposes 0 (DA power) and 1 (monitor volume).
-    expect(literalParamIds(faceplate)).toEqual([0, 1]);
-    expect(portIds(faceplate, "input")).toEqual([0]);
-    expect(portIds(faceplate, "output")).toEqual([0]);
-  });
-});
-
-describe("Luma Leveler faceplate places its complete balanced line face", () => {
-  const faceplate = surfaceSource("LumaLeveler.svelte");
-
-  it("places its four hardware controls", () => {
-    expect(literalParamIds(faceplate)).toEqual([0, 1, 2, 3]);
+  it("guitars", () => {
+    expect(params("acoustic_guitar", "Guitar")).toEqual(["Power", "Volume"]);
+    // The surface draws the volume knob for the acoustic only.
+    expect(params("electric_guitar", "Guitar")).toEqual(["Power", undefined]);
+    expect(configKeys(surfaceSource("Guitar"))).toEqual(["preset"]);
+    expect(configKeys(surfaceSource("GuitarFocus"))).toEqual(["preset"]);
   });
 
-  it("places its one balanced XLR input and output on the rear", () => {
-    expect(portIds(faceplate, "input")).toEqual([0]);
-    expect(portIds(faceplate, "output")).toEqual([0]);
+  it("Luma Leveler", () => {
+    expect(params("luma_leveler", "LumaLeveler")).toEqual([
+      "Peak Reduction",
+      "Gain",
+      "Limit",
+      "Power",
+    ]);
   });
 });
