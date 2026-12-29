@@ -52,6 +52,7 @@
 
 mod events;
 mod hum;
+mod latency;
 mod topo;
 
 pub use events::{EventInputId, EventQueue};
@@ -90,6 +91,9 @@ pub enum CompileError {
     OutputPortOutOfRange { node: usize, port: usize },
     /// An input port index is past the node's input count.
     InputPortOutOfRange { node: usize, port: usize },
+    /// The output tap is a digital, acoustic or event port. The schedule renders the tap as volts, so
+    /// it must be an analog output.
+    OutputTapNotAnalog { node: usize, port: usize },
     /// Two connections target the same input port — fan-in is modeled by a node with several
     /// input ports, not by two edges into one.
     InputAlreadyConnected { node: usize, port: usize },
@@ -123,6 +127,9 @@ pub enum CompileError {
         analog_hz: f64,
         digital_hz: f64,
     },
+    /// A digital port runs **at** the analog rate (`M = 1`). A converter's filter cuts off at its own
+    /// Nyquist, which must lie below the analog Nyquist, so `M` must be at least 2.
+    NotOversampled { node: usize, rate_hz: f64 },
     /// The block length is not a multiple of a converter's decimation factor `M`, so a block
     /// would not hold a whole number of digital samples.
     BlockLenIndivisible {
@@ -157,6 +164,10 @@ impl fmt::Display for CompileError {
             Self::InputPortOutOfRange { node, port } => {
                 write!(f, "node {node} has no input port {port}")
             }
+            Self::OutputTapNotAnalog { node, port } => write!(
+                f,
+                "the output tap, node {node} output port {port}, is not an analog output"
+            ),
             Self::InputAlreadyConnected { node, port } => {
                 write!(f, "node {node} input port {port} is already connected")
             }
@@ -190,6 +201,11 @@ impl fmt::Display for CompileError {
                 f,
                 "node {node}'s digital rate {digital_hz} Hz does not integer-divide the analog \
                  rate {analog_hz} Hz"
+            ),
+            Self::NotOversampled { node, rate_hz } => write!(
+                f,
+                "node {node}'s digital rate equals the analog rate, {rate_hz} Hz; the analog rate \
+                 must be at least twice the digital rate"
             ),
             Self::BlockLenIndivisible {
                 node,
@@ -350,6 +366,9 @@ pub struct Schedule {
     /// of the connection's attenuation, i.e. its **loading loss** as a linear gain. Read off the hot
     /// path by [`edge_gain`](Self::edge_gain) (`20·log10` of it is the loss in dB).
     edge_gains: Vec<Option<f32>>,
+    /// Latency of the longest path to the output tap, in analog-rate samples (see
+    /// [`group_delay_samples`](Self::group_delay_samples)).
+    group_delay: f64,
 }
 
 impl Schedule {
@@ -359,14 +378,16 @@ impl Schedule {
         self.block_len
     }
 
-    /// The schedule's total signal-path group delay in **analog-rate samples** — the sum of every
-    /// node's [`group_delay_samples`](crate::Node::group_delay_samples) (the converter FIRs; most
-    /// nodes add 0). Exact for a **linear chain** (the path to the output passes through every node),
-    /// which the real-time patch is; for a branchy graph it over-counts delay off the output path, so
-    /// treat it as the chain-latency estimate it is. Off the hot path — read once after `compile`.
+    /// The signal-path latency to the output tap in **analog-rate samples**: the longest path from
+    /// where sound enters the graph, adding each node's
+    /// [`group_delay_samples`](crate::Node::group_delay_samples) (the converter FIRs; most nodes add
+    /// 0) and one block per delayed edge. Parallel branches don't add up, and a path never enters the
+    /// same input port twice, so a lap of a feedback loop adds nothing. A cross path does count: with
+    /// two miked monitors, one mic's sound also reaches the other mic through a monitor. Off the hot
+    /// path: it is worked out once by [`compile`].
     #[must_use]
     pub fn group_delay_samples(&self) -> f64 {
-        self.nodes.iter().map(|n| n.group_delay_samples()).sum()
+        self.group_delay
     }
 
     /// Resolve an **open** event input port — an event-domain input with no incoming edge — to a
@@ -615,9 +636,9 @@ impl Schedule {
 /// recompiling or hot-swapping with the same seed gives identical output.
 ///
 /// # Errors
-/// Returns [`CompileError`] if no output is set, a port/node reference is out of range, an
-/// input port is connected twice, a phantom load fans into several engaged supplies, or the
-/// graph has a cycle.
+/// Returns [`CompileError`] if no output is set or it isn't analog, a port/node reference is out of
+/// range, an input port is connected twice, a digital rate doesn't fit the analog rate, a phantom
+/// load fans into several engaged supplies, or the graph has a cycle.
 pub fn compile(
     graph: Graph,
     block_len: usize,
@@ -631,10 +652,8 @@ pub fn compile(
     } = graph;
     let node_count = nodes.len();
 
-    // --- 1. The output tap must exist and reference a real output port. ---
-    let (out_node, out_port) = output.ok_or(CompileError::NoOutput)?;
-    check_node(&nodes, out_node.0)?;
-    check_output_port(&nodes, out_node.0, out_port)?;
+    // --- 1. The output tap must exist and reference a real, analog output port. ---
+    let (out_node, out_port) = check_tap(&nodes, output)?;
 
     // --- 2. Validate every edge's node and port indices up front: both the conductor inference
     //        below and the buffer pool index nodes by them. (Lifting preserves port counts, so a
@@ -1104,6 +1123,10 @@ pub fn compile(
     }
     let readout_store = vec![0.0_f32; readout_len];
 
+    // --- 12. The latency to the tap. The converters' delays are known only once prepared (step 9). ---
+    let tap = (out_node.0, out_port);
+    let group_delay = latency::longest_path_to_tap(&nodes, &edges, &order, tap, block_len);
+
     // The tap is the output port's first conductor (its hot leg for a balanced port).
     let out_buf = out_port_base[out_node.0][out_port];
     Ok(Schedule {
@@ -1123,6 +1146,7 @@ pub fn compile(
         readout_base,
         readout_count,
         edge_gains,
+        group_delay,
     })
 }
 
@@ -1223,6 +1247,20 @@ fn check_output_port(
     }
 }
 
+/// The output tap, checked to be an existing **analog** output port: `process` renders it as volts.
+fn check_tap(
+    nodes: &[Box<dyn Node>],
+    output: Option<(NodeId, usize)>,
+) -> Result<(NodeId, usize), CompileError> {
+    let (node, port) = output.ok_or(CompileError::NoOutput)?;
+    check_node(nodes, node.0)?;
+    check_output_port(nodes, node.0, port)?;
+    if nodes[node.0].outputs()[port].domain() != Domain::Analog {
+        return Err(CompileError::OutputTapNotAnalog { node: node.0, port });
+    }
+    Ok((node, port))
+}
+
 fn check_input_port(nodes: &[Box<dyn Node>], node: usize, port: usize) -> Result<(), CompileError> {
     if port < nodes[node].inputs().len() {
         Ok(())
@@ -1233,8 +1271,8 @@ fn check_input_port(nodes: &[Box<dyn Node>], node: usize, port: usize) -> Result
 
 /// Allocate one pool lane for a port, by domain: an analog lane spans the full `block_len`; a
 /// digital lane spans `block_len / M`, where `M = analog / digital` rate; an event lane is sparse,
-/// pre-allocated to the face's capacity. Validates the integer-divide and block-length constraints.
-/// `node` names the owner for errors.
+/// pre-allocated to the face's capacity. Validates the integer-divide, oversampling and block-length
+/// constraints. `node` names the owner for errors.
 ///
 /// Every digital lane belongs to one converter clock domain; the [`ClockDomainId`] is a placeholder
 /// until multiple clock domains are modeled.
@@ -1267,6 +1305,12 @@ fn alloc_lane(
         });
     }
     let m = ratio as usize;
+    if m == 1 {
+        return Err(CompileError::NotOversampled {
+            node,
+            rate_hz: rate.as_hz(),
+        });
+    }
     if !block_len.is_multiple_of(m) {
         return Err(CompileError::BlockLenIndivisible {
             node,

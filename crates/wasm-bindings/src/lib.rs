@@ -614,15 +614,16 @@ impl SceneEngine {
     pub fn transport_play(&mut self, device: &str) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().play();
+            daw.play();
         }
     }
 
-    /// Stop `device`'s transport (the playhead holds — no rewind). No-op if `device` isn't a DAW.
+    /// Stop `device`'s transport (the playhead holds — no rewind) and drop its
+    /// buffered playback. No-op if `device` isn't a DAW.
     pub fn transport_stop(&mut self, device: &str) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().stop();
+            daw.stop();
         }
     }
 
@@ -631,16 +632,17 @@ impl SceneEngine {
     pub fn transport_record_enable(&mut self, device: &str, on: bool) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().set_record_enabled(on);
+            daw.set_record_enabled(on);
         }
     }
 
-    /// Jump `device`'s playhead to digital-sample position `pos` (negative clamps to 0). No-op if
-    /// `device` isn't a DAW.
+    /// Jump `device`'s playhead to digital-sample position `pos` (negative clamps to 0) and drop
+    /// its buffered playback, so feed the new position's audio after this. No-op if `device` isn't a
+    /// DAW.
     pub fn transport_seek(&mut self, device: &str, pos: f64) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().seek(pos.max(0.0) as u64);
+            daw.seek(pos.max(0.0) as u64);
         }
     }
 
@@ -771,12 +773,12 @@ impl SceneEngine {
         HOST_RATE_HZ
     }
 
-    /// The engine's fixed **signal-path group delay** in milliseconds — the modeled AD + DA FIRs plus
-    /// the implicit [`Capture`] decimator (all linear-phase). One component of the round-trip latency
-    /// the page reports; the dominant terms (the browser's `baseLatency` / `outputLatency`) are
-    /// measured JS-side, and the note-stamping quantum (~2.7 ms) is the input-side granularity. Static
-    /// per scene (three matched 161-tap FIRs at 384 kHz ≈ 0.625 ms for the canonical chain). Off the
-    /// hot path.
+    /// The engine's fixed **signal-path group delay** in milliseconds — the longest path to the output
+    /// tap (converter FIRs plus one block per delayed edge) and the implicit [`Capture`] decimator.
+    /// One component of the round-trip latency the page reports; the dominant terms (the browser's
+    /// `baseLatency` / `outputLatency`) are measured JS-side, and the note-stamping quantum (~2.7 ms)
+    /// is the input-side granularity. Static per scene (three matched 161-tap FIRs at 384 kHz ≈
+    /// 0.625 ms for the canonical chain). Off the hot path.
     #[wasm_bindgen(getter)]
     #[must_use]
     pub fn signal_path_latency_ms(&self) -> f64 {

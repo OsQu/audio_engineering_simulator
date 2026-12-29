@@ -29,7 +29,15 @@ export type ControlMessage =
   | { type: "loadPatch"; requestId?: number; transaction?: TopologyRequestMetadata; patch: Patch }
   // --- DAW transport + tracks (a `computer` device) ---
   | { type: "transport"; device: string; action: "play" | "stop" | "recordOn" | "recordOff" }
-  | { type: "seek"; device: string; pos: number }
+  /** Jump the playhead, dropping buffered playback, and refill the rings with `preroll` (the audio from
+   *  `pos` on) before another block renders. `cue` comes back in {@link TransportState}. */
+  | {
+      type: "seek";
+      device: string;
+      pos: number;
+      cue: number;
+      preroll: { track: number; bytes: Uint8Array }[];
+    }
   | { type: "trackInput"; device: string; track: number; lane: number }
   | { type: "trackArm"; device: string; track: number; armed: boolean }
   | { type: "trackMonitor"; device: string; track: number; on: boolean }
@@ -125,6 +133,9 @@ export type TransportState = {
   playhead: number;
   rolling: boolean;
   recording: boolean;
+  /** The `cue` of the last seek the engine had applied when it reported this (0 before any), so a report
+   *  posted before a seek can be told from one posted after. */
+  cue: number;
 };
 
 /** Live transport states for every DAW device in the scene, on the readouts cadence. */
