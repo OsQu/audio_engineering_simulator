@@ -139,6 +139,7 @@ fn audio_thread_calls_neither_allocate_nor_free() {
     engine
         .queue_patch(&daw_patch())
         .expect("the replacement builds");
+    engine.set_param("if", 205, 0.0); // a change while the scene waits is part of the install
     let (traffic, ()) = heap_traffic(|| engine.render_quantum());
     assert_eq!(
         traffic,

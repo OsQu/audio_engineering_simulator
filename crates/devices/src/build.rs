@@ -6,17 +6,15 @@
 //!    [`BuiltDevice`] map by the scene device id;
 //! 2. **remaps** each scene [`Connection`] — addressed by `(device, device-port)` — through those maps
 //!    to concrete node-port edges, and likewise the output tap;
-//! 3. **compiles** (fixed seed → reproducible); and
+//! 3. **compiles** (fixed seed → reproducible);
 //! 4. **resolves** the generic control surface: `(device, param id) → ParamHandle` and
-//!    `device → EventInputId`, so the host can drive params/notes by device id.
+//!    `device → EventInputId`, so the host can drive params/notes by device id; and
+//! 5. **starts** every saved param (`ParamSetting`) at its value, so the first sample already matches
+//!    the scene. Only later changes, which arrive over the host's param queue, de-zipper.
 //!
 //! Everything fallible lives here, off the audio thread: an unknown type, a dangling device reference,
 //! a port out of range, or an engine [`CompileError`] (domain mismatch, cycle, …) becomes a
 //! [`BuildError`] — never a panic. The caller (the worklet) turns that into a legible message.
-//!
-//! Scene **param *values*** (`ParamSetting`s) are not applied here — `build_patch` resolves the
-//! *handles*; the caller pushes the saved values onto its param queue, so they de-zipper
-//! in like any control change.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -206,6 +204,19 @@ impl BuiltScene {
         {
             Some(handles) => handles,
             None => &[],
+        }
+    }
+
+    /// Put `(device, device-level param id)` **at** `value` with no glide, on every handle it drives.
+    /// For a scene that isn't sounding yet; a live change goes through the engine's `ParamQueue`. An
+    /// unknown device or param id is a no-op, as is a non-finite value.
+    pub fn reset_param(&mut self, device: &str, param_id: u32, value: f32) {
+        let handles = self
+            .params
+            .get(device)
+            .and_then(|handles| handles.get(param_id as usize));
+        for &handle in handles.into_iter().flatten() {
+            self.schedule.reset_param(handle, value);
         }
     }
 
@@ -450,7 +461,8 @@ fn duplex_reverse(
 }
 
 /// Assemble a runnable [`Patch`] into a compiled [`BuiltScene`] at the given block length, analog
-/// `rate`, and `seed`. See the module docs for the four steps; all failures surface as [`BuildError`].
+/// `rate`, and `seed`. See the module docs for the steps; all failures surface as [`BuildError`].
+/// The scene starts **at** the patch's saved param values: nothing is left for the host to apply.
 ///
 /// # Errors
 /// Returns a [`BuildError`] for an unknown device type, a dangling device reference, a port out of
@@ -629,7 +641,7 @@ pub fn build_patch_with_assets(
         }
     }
 
-    Ok(BuiltScene {
+    let mut scene = BuiltScene {
         schedule,
         params,
         events,
@@ -637,7 +649,16 @@ pub fn build_patch_with_assets(
         connection_losses,
         daw_nodes,
         descriptors: descs,
-    })
+    };
+
+    // 6. Start every saved param at its value. Unknown ids are skipped: a patch from another version
+    //    may name a param this build doesn't have.
+    for device in &patch.devices {
+        for setting in &device.params {
+            scene.reset_param(&device.id, setting.id, setting.value);
+        }
+    }
+    Ok(scene)
 }
 
 #[cfg(test)]
