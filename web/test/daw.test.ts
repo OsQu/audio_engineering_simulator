@@ -62,7 +62,7 @@ describe("planPlaybackFeed", () => {
   });
 });
 
-/** A storage worker that holds each `load` until the test releases it. */
+/** A storage worker that holds each request until the test answers it. */
 class HeldWorker implements StorageWorker {
   onmessage: StorageWorker["onmessage"] = null;
   requests: StorageRequest[] = [];
@@ -73,10 +73,10 @@ class HeldWorker implements StorageWorker {
     this.requests.push(msg);
   }
 
-  /** Answer every load asked for so far, then let the controller act on the answers. */
-  async finishLoads(): Promise<void> {
+  /** Answer every request made so far, in order, then let the controller act on the answers. */
+  async answer(): Promise<void> {
     for (const msg of this.requests.splice(0)) {
-      if (msg.cmd !== "load") continue;
+      if (msg.cmd === "append") continue;
       const key = `${msg.deviceId}:${msg.track}`;
       const data = this.failing.has(key)
         ? ({ id: msg.id, ok: false, error: "locked" } as const)
@@ -160,7 +160,7 @@ describe("DawController playback", () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(100), "a:1": ramp(50) });
     void daw.play("a", [0, 1, 2]);
     expect(engine.sent).toEqual([]);
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.isRolling("a")).toBe(true);
     expect(engine.render("a", 0, 3)).toEqual([0, 1, 2]);
     expect(engine.render("a", 1, 3)).toEqual([0, 1, 2]);
@@ -169,7 +169,7 @@ describe("DawController playback", () => {
   it("plays a long take without a gap, topped up from transport reports", async () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(20_000) });
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     const heard: number[] = [];
     while (heard.length < 20_000) {
       heard.push(...engine.render("a", 0, 1000));
@@ -181,13 +181,13 @@ describe("DawController playback", () => {
   it("starts from the top again after play, stop, play", async () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(20_000) });
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     engine.render("a", 0, 1000);
     daw.pump(...engine.report("a"));
     daw.stop("a");
     expect(engine.isRolling("a")).toBe(false);
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.render("a", 0, 3)).toEqual([0, 1, 2]);
   });
 
@@ -195,7 +195,7 @@ describe("DawController playback", () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(1000), "a:1": ramp(10) });
     daw.seek("a", 500);
     void daw.play("a", [0, 1]);
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.render("a", 0, 3)).toEqual([500, 501, 502]);
     expect(engine.render("a", 1, 3)).toEqual([0, 0, 0]); // the playhead is past this take
   });
@@ -203,7 +203,7 @@ describe("DawController playback", () => {
   it("plays on from the new position after a seek while rolling, even past a fully fed take", async () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(1000) });
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     engine.render("a", 0, 2000);
     daw.pump(...engine.report("a"));
     daw.seek("a", 10);
@@ -214,7 +214,7 @@ describe("DawController playback", () => {
   it("ignores a transport report posted before the seek", async () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(40_000) });
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     for (let i = 0; i < 20; i++) {
       engine.render("a", 0, 1000);
       daw.pump(...engine.report("a"));
@@ -232,7 +232,7 @@ describe("DawController playback", () => {
     void daw.play("a", [0]);
     daw.stop("a");
     const before = engine.sent.length;
-    await worker.finishLoads();
+    await worker.answer();
     daw.pump(...engine.report("a"));
     expect(engine.sent.length).toBe(before);
     expect(engine.isRolling("a")).toBe(false);
@@ -243,7 +243,7 @@ describe("DawController playback", () => {
     void daw.play("a", [0]);
     daw.stop("a");
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     const plays = engine.sent.filter((m) => m.type === "transport" && m.action === "play");
     expect(plays).toHaveLength(1);
     expect(engine.render("a", 0, 2)).toEqual([0, 1]);
@@ -253,7 +253,7 @@ describe("DawController playback", () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(100) });
     void daw.play("a", [0]);
     daw.seek("a", 40);
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.render("a", 0, 2)).toEqual([40, 41]);
   });
 
@@ -261,7 +261,7 @@ describe("DawController playback", () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(20_000), "b:0": ramp(20_000) });
     void daw.play("a", [0]);
     void daw.play("b", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     daw.stop("a");
     engine.render("b", 0, HIGHWATER_FRAMES);
     daw.pump(...engine.report("b"));
@@ -271,10 +271,10 @@ describe("DawController playback", () => {
   it("leaves running playback alone when play is pressed again (punching in)", async () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(1000) });
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     engine.render("a", 0, 100);
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.render("a", 0, 2)).toEqual([100, 101]);
   });
 
@@ -283,7 +283,7 @@ describe("DawController playback", () => {
     const { worker, engine, daw } = rig({ "a:1": ramp(10) });
     worker.failing.add("a:0");
     void daw.play("a", [0, 1]);
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.render("a", 1, 2)).toEqual([0, 1]);
     expect(error).toHaveBeenCalledOnce();
     error.mockRestore();
@@ -292,11 +292,11 @@ describe("DawController playback", () => {
   it("can play again after a scene swap replaced a rolling recorder", async () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(1000) });
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     engine.render("a", 0, 100);
     daw.recordersReplaced();
     void daw.play("a", [0]);
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.render("a", 0, 2)).toEqual([0, 1]);
   });
 
@@ -304,12 +304,82 @@ describe("DawController playback", () => {
     const { worker, engine, daw } = rig({ "a:0": ramp(10) });
     void daw.play("a", [0]);
     daw.dispose();
-    await worker.finishLoads();
+    await worker.answer();
     expect(engine.sent).toEqual([]);
   });
 });
 
 describe("DawController recording", () => {
+  /** `frames` samples of `value`: one take, told apart from another by its level. */
+  const flat = (frames: number, value: number) =>
+    new Uint8Array(new Float32Array(frames).fill(value).buffer);
+
+  /** Record over `a:0` while it plays `old`, and punch out with `fresh` in the file. */
+  async function punchOut(old: Record<string, Uint8Array>, fresh: Uint8Array) {
+    const r = rig(old);
+    void r.daw.play("a", [0]);
+    await r.worker.answer();
+    r.daw.recordStarted("a", 0, new Uint8Array(44));
+    r.engine.render("a", 0, 100);
+    r.worker.takes.set("a:0", fresh);
+    void r.daw.recordStopped("a", 0, new Uint8Array(44));
+    return r;
+  }
+
+  it("plays the new take after record, punch out, rewind", async () => {
+    const { worker, engine, daw } = await punchOut({ "a:0": flat(20_000, 1) }, flat(9_000, 2));
+    await worker.answer();
+    daw.seek("a", 0);
+    expect(engine.render("a", 0, 2)).toEqual([2, 2]);
+  });
+
+  it("plays a first take after record, punch out, rewind", async () => {
+    const { worker, engine, daw } = await punchOut({}, flat(9_000, 2));
+    await worker.answer();
+    daw.seek("a", 0);
+    expect(engine.render("a", 0, 2)).toEqual([2, 2]);
+  });
+
+  it("finishes the current pass on the old take after a punch out", async () => {
+    const { worker, engine, daw } = await punchOut({ "a:0": flat(20_000, 1) }, flat(20_000, 2));
+    const before = engine.sent.length;
+    await worker.answer();
+    expect(engine.sent.length).toBe(before);
+    for (let i = 0; i < 10; i++) {
+      daw.pump(...engine.report("a"));
+      expect(new Set(engine.render("a", 0, 1000))).toEqual(new Set([1]));
+    }
+  });
+
+  it("picks up a take that finishes while the next play is loading", async () => {
+    const { worker, engine, daw } = rig({ "a:0": flat(10, 1) });
+    // The play's load is answered with the file as it was before the recording finished.
+    void daw.play("a", [0, 1]);
+    const [first, second] = worker.requests.splice(0);
+    void daw.recordStopped("a", 0, new Uint8Array(44));
+    const finishing = worker.requests.splice(0);
+    worker.requests.push(first);
+    await worker.answer();
+    worker.takes.set("a:0", flat(10, 2));
+    worker.requests.push(...finishing);
+    await worker.answer();
+    worker.requests.push(second);
+    await worker.answer();
+    expect(engine.render("a", 0, 2)).toEqual([2, 2]);
+  });
+
+  it("does not carry a reload over to a later play", async () => {
+    const { worker, engine, daw } = await punchOut({ "a:0": flat(20, 1) }, flat(20, 2));
+    const finishing = worker.requests.splice(0);
+    daw.stop("a");
+    worker.requests.push(...finishing);
+    await worker.answer();
+    worker.takes.set("a:0", flat(20, 3));
+    void daw.play("a", [0]);
+    await worker.answer();
+    expect(engine.render("a", 0, 2)).toEqual([3, 3]);
+  });
+
   it("relays a take to storage in order, without waiting for the file to open", async () => {
     const { worker, daw } = rig({});
     daw.recordStarted("a", 0, new Uint8Array(44));

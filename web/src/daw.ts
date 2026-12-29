@@ -72,6 +72,9 @@ interface Playback {
   from: number;
   /** Id of the seek that put it there; transport reports with another id predate it. */
   cue: number;
+  /** Track → a take recorded since its stream was loaded. The current pass keeps sounding the old one;
+   *  the next cue switches over. */
+  rerecorded: Map<number, Uint8Array>;
 }
 
 /**
@@ -106,9 +109,18 @@ export class DawController {
     this.#storage.append(device, track, bytes);
   }
 
-  /** A track stopped capturing — finalize its take's header. Resolves once written. */
+  /** A track stopped capturing — finalize its take's header, and have a playback in progress pick the new
+   *  take up at its next cue. Resolves once written. */
   async recordStopped(device: string, track: number, header: Uint8Array): Promise<void> {
-    await this.#storage.finish(device, track, header);
+    const finished = this.#storage.finish(device, track, header);
+    const playback = this.#playing.get(device);
+    // Asked for right behind the finish: storage runs them in order, before any later recording.
+    if (playback) void this.#reload(device, track, playback);
+    await finished;
+  }
+
+  async #reload(device: string, track: number, playback: Playback): Promise<void> {
+    playback.rerecorded.set(track, await this.#loadTake(device, track));
   }
 
   // --- Transport + playback -------------------------------------------------------------------------
@@ -120,11 +132,16 @@ export class DawController {
    */
   async play(device: string, tracks: number[]): Promise<void> {
     if (this.#playing.has(device)) return;
-    const playback: Playback = { streams: null, from: this.#parked.get(device) ?? 0, cue: 0 };
+    const playback: Playback = {
+      streams: null,
+      from: this.#parked.get(device) ?? 0,
+      cue: 0,
+      rerecorded: new Map(),
+    };
     this.#playing.set(device, playback);
-    const streams = await Promise.all(tracks.map((track) => this.#loadStream(device, track)));
+    const takes = await Promise.all(tracks.map((track) => this.#loadTake(device, track)));
     if (this.#playing.get(device) !== playback) return; // stopped while loading
-    playback.streams = streams;
+    playback.streams = takes.map((pcm, i) => ({ track: tracks[i], pcm, cursor: 0, fed: 0 }));
     this.#cue(device, playback);
     this.#send({ type: "transport", device, action: "play" });
   }
@@ -179,6 +196,7 @@ export class DawController {
   #cue(device: string, playback: Playback): void {
     playback.cue = ++this.#lastCue;
     const preroll = (playback.streams ?? []).flatMap((stream) => {
+      stream.pcm = playback.rerecorded.get(stream.track) ?? stream.pcm;
       stream.cursor = Math.min(playback.from * FRAME_BYTES, stream.pcm.byteLength);
       stream.fed = 0;
       return takeFeed(stream, 0).map((bytes) => ({ track: stream.track, bytes }));
@@ -187,12 +205,13 @@ export class DawController {
   }
 
   /** Load a track's take. An unreadable take plays as silence rather than blocking the transport. */
-  async #loadStream(device: string, track: number): Promise<PlayStream> {
-    const pcm = await this.#storage.load(device, track).catch((err: unknown) => {
+  async #loadTake(device: string, track: number): Promise<Uint8Array> {
+    try {
+      return await this.#storage.load(device, track);
+    } catch (err) {
       console.error(`could not load the take of ${device} track ${track}:`, err);
       return new Uint8Array(0);
-    });
-    return { track, pcm, cursor: 0, fed: 0 };
+    }
   }
 }
 
