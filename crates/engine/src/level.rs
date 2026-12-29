@@ -13,7 +13,7 @@
 //! - **dB SPL** — sound-pressure level: reference 0 dB SPL = 20 µPa (the nominal threshold of
 //!   hearing). [`spl_to_pascals`] / [`pascals_to_spl`] are to [`Pascals`] what
 //!   dBu is to [`Volts`] — the acoustic-domain measurement scale. The calibration anchor is
-//!   **1 Pa = 94 dB SPL**.
+//!   **1 Pa = 94 dB SPL**. Like dBu it is an **RMS** scale: a sine of 1 Pa *peak* is 91 dB SPL.
 //!
 //! Inputs are *levels* (a magnitude, expected ≥ 0). A level of 0 converts to −∞ dB, as the math
 //! dictates. Computation is done in `f64` so round-trips stay tight.
@@ -74,7 +74,7 @@ pub fn sample_to_dbfs(sample: f32) -> f32 {
     (20.0 * f64::from(sample.abs()).log10()) as f32
 }
 
-/// Convert a sound-pressure level in dB SPL to pascals: `p = 20µPa · 10^(spl / 20)`.
+/// Convert a sound-pressure level in dB SPL to RMS pascals: `p = 20µPa · 10^(spl / 20)`.
 ///
 /// The acoustic peer of [`dbu_to_volts`]. dB SPL is how loudness is quoted (a whisper ~30 dB, a
 /// cranked amp ~120 dB); this turns that into the linear pressure the acoustic domain carries.
@@ -83,7 +83,7 @@ pub fn spl_to_pascals(spl: f32) -> Pascals {
     Pascals::new((P_REF_SPL * 10.0_f64.powf(f64::from(spl) / 20.0)) as f32)
 }
 
-/// Convert a sound pressure in pascals to dB SPL: `20·log10(p / 20µPa)`. A pressure of 0 Pa maps
+/// Convert an RMS sound pressure in pascals to dB SPL: `20·log10(p / 20µPa)`. A pressure of 0 Pa maps
 /// to −∞ dB.
 #[must_use]
 pub fn pascals_to_spl(p: Pascals) -> f32 {

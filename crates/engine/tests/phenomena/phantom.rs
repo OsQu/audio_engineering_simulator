@@ -129,7 +129,7 @@ fn engaged_supply_into_a_non_load_is_harmless() {
     assert_eq!(on.as_slice(), off.as_slice(), "audio identical either way");
 }
 
-/// Build `source → mic → preamp` and tap the preamp; the vox radiates `src_pa` peak pascals at
+/// Build `source → mic → preamp` and tap the preamp; the vox radiates `src_pa` RMS pascals at
 /// its default pitch into the mic's capsule over an ideal acoustic edge.
 fn run_miced(src_pa: f32, engaged: bool) -> VoltageBuffer {
     let mut g = Graph::new();
@@ -147,18 +147,18 @@ fn run_miced(src_pa: f32, engaged: bool) -> VoltageBuffer {
 
 #[test]
 fn preamp_recovers_audio_and_rejects_the_solved_pedestal() {
-    // End-to-end micing: a vox at 2 Pa peak (default 220 Hz) → condenser (10 mV/Pa) ⇒ a
-    // 2·0.01 = 0.02 V differential on the solved 37.8634 V pedestal → engaged preamp, gain 100,
+    // End-to-end micing: a vox at 2 Pa RMS = 2.82843 Pa peak (default 220 Hz) → condenser
+    // (10 mV/Pa) ⇒ a 2.82843·0.01 = 0.0282843 V peak differential on the solved 37.8634 V pedestal → engaged preamp, gain 100,
     // rail ±10 V. The edge divider is 10 000/(150 + 10 000) = 0.985222 on every conductor, so the
-    // preamp sees a 37.30 V common-mode pedestal and a 0.0197044 V differential. Difference-first
+    // preamp sees a 37.30 V common-mode pedestal and a 0.0278663 V differential. Difference-first
     // rejects the pedestal *before* the rail (clamp-first would pin both legs at ±10 and
-    // annihilate the audio). The differential is the transduced sine `0.02·sin(2π·220·k/384000)`,
+    // annihilate the audio). The differential is the transduced sine `0.0282843·sin(2π·220·k/384000)`,
     // so the recovered audio is that sine scaled by 100 · 0.985222 = 98.5222 ⇒ amplitude
-    // 1.97044 V, with **zero DC** (no trace of the 37 V pedestal). Toggling 48V off (a rebuild —
+    // 2.78663 V, with **zero DC** (no trace of the 37 V pedestal). Toggling 48V off (a rebuild —
     // the switch is structural) ⇒ dead mic ⇒ silence.
     let out = run_miced(2.0, true);
     for (k, &v) in out.as_slice().iter().enumerate() {
-        let want = 1.970_44 * (TAU * 220.0 * k as f64 / 384_000.0).sin();
+        let want = 2.786_63 * (TAU * 220.0 * k as f64 / 384_000.0).sin();
         // f32 note: recovered from two ~37.3 V legs, so ~µV-scale cancellation noise ×100.
         assert_relative_eq!(f64::from(v), want, epsilon = 1e-3);
     }

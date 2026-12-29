@@ -690,8 +690,8 @@ fn mics_into_8i6(phantom: f32, mics: &[&str]) -> Patch {
 /// Phantom power at the scene level: a condenser mic into the 8i6's combo input is
 /// **dead with 48V off and alive with it on** — the same patch, rebuilt with the structural
 /// `phantom` config toggled, and nothing else changed. Routed Pre 1 → Line 1 through the matrix
-/// so the capsule tone reaches the analog tap. Hand calc for the powered amplitude — 10 mV
-/// differential capsule tone through the chain's baked dividers, at the preamp's **default gain**
+/// so the capsule tone reaches the analog tap. Hand calc for the powered amplitude — the
+/// vox's 1 Pa RMS (√2 Pa peak) into 10 mV/Pa is a 14.1421 mV peak differential, through the chain's baked dividers, at the preamp's **default gain**
 /// (its +8 dB floor, `MicPreamp::MIN_GAIN` = ×2.511886; monitor amp still unity):
 ///   mic (150 Ω) → preamp (10 kΩ diff):   10 000/(150 + 10 000)  = 0.985222
 ///   preamp voltage gain (default +8 dB):                        = 2.511886
@@ -699,7 +699,7 @@ fn mics_into_8i6(phantom: f32, mics: &[&str]) -> Patch {
 ///   meter (150 Ω) → AD (1 MΩ):           10⁶/1 000 150          = 0.999850
 ///   AD → matrix (Pre 1 → Line 1 = ×1) → DA: digital, ≈ unity at 1 kHz
 ///   DA (150 Ω) → monitor amp (10 kΩ):    10 000/10 150          = 0.985222
-/// ⇒ 0.01 × 0.985222² × 0.999850² × 2.511886 = 24.3726 mV peak at Line Out 1 — and **zero DC**: the
+/// ⇒ 0.0141421 × 0.985222² × 0.999850² × 2.511886 = 34.4681 mV peak at Line Out 1 — and **zero DC**: the
 /// 37.86 V pedestal is common-mode, cancelled at the preamp's difference *before* its clamp.
 /// Off, both mic legs sit at 0 V, so only the AD's dither (~30 µV LSB) reaches the tap.
 #[test]
@@ -744,18 +744,18 @@ fn phantom_config_powers_the_mic_through_the_8i6() {
     // 48V on: the capsule tone arrives at the hand-calc amplitude, with no DC.
     let (peak, dc) = run(1.0);
     assert!(
-        (peak - 24.3726e-3).abs() < 5e-4,
-        "hand calc 24.3726 mV at Line Out 1 (+8 dB default preamp gain), got {peak} V"
+        (peak - 34.4681e-3).abs() < 7e-4,
+        "hand calc 34.4681 mV at Line Out 1 (+8 dB default preamp gain), got {peak} V"
     );
     assert!(dc.abs() < 1e-4, "pedestal must not leak: DC = {dc} V");
 }
 
 /// The 8i6's 48V is **one switch over both preamps** (the real unit's single global button):
 /// two mics into the two combo inputs and the *one* `phantom` key wakes both. Observed at the
-/// post-preamp input meters' block-peak readouts (ids 1 and 3). Hand calc: 10 mV ×
+/// post-preamp input meters' block-peak readouts (ids 1 and 3). Hand calc: 14.1421 mV peak (1 Pa RMS) ×
 /// 0.985222 (mic→preamp divider, 10 000/10 150) × 2.511886 (preamp default gain, +8 dB floor) ×
-/// 0.999850 (preamp→meter divider) = 24.743 mV peak ⇒ 20·log10(0.024743/0.774597 V) = −29.91 dBu
-/// on both meters (the +8 dB default lifts the old unity-gain −37.91 dBu by exactly 8 dB). Off,
+/// 0.999850 (preamp→meter divider) = 34.992 mV peak ⇒ 20·log10(0.034992/0.774597 V) = −26.90 dBu
+/// on both meters (the +8 dB default lifts the unity-gain −34.90 dBu by exactly 8 dB). Off,
 /// both mics are dead and both meters sit at the −60 dB reading floor.
 #[test]
 fn one_phantom_key_engages_both_preamps() {
@@ -780,8 +780,8 @@ fn one_phantom_key_engages_both_preamps() {
     };
 
     let (in1, in2) = peaks(1.0);
-    assert!((in1 - (-29.91)).abs() < 0.1, "In 1 Peak {in1} dBu");
-    assert!((in2 - (-29.91)).abs() < 0.1, "In 2 Peak {in2} dBu");
+    assert!((in1 - (-26.90)).abs() < 0.1, "In 1 Peak {in1} dBu");
+    assert!((in2 - (-26.90)).abs() < 0.1, "In 2 Peak {in2} dBu");
 
     let (in1, in2) = peaks(0.0);
     assert!(in1 <= -60.0 + 1e-3, "dead mic 1 at the floor, got {in1}");
@@ -825,6 +825,7 @@ fn vox_mic_8i6(mic: &str) -> Patch {
 ///
 /// Shared terms (0 dBu = √0.6 = 0.774597 V; rail = 10 V; default preamp gain = `MIN_GAIN` ≈ ×2.5119
 /// = +8 dB; PAD = 10^(−10/20) = ×0.316228; preamp→meter divider = 10⁶/1 000 150 = 0.999850):
+/// The meter reads peaks and SPL is RMS, so a sine's pressure enters every line below times √2.
 ///   condenser: 0.01 V/Pa, 150 Ω → mic→preamp divider 10 000/10 150 = 0.985222
 ///   dynamic:   0.002 V/Pa, 200 Ω → mic→preamp divider 10 000/10 200 = 0.980392
 #[test]
@@ -856,8 +857,8 @@ fn micing_scenario_gain_staging() {
     };
 
     // --- A whisper sits below the noise/resolution floor ---------------------------------------
-    // 30 dB SPL = 632.5 µPa. Condenser at default gain: 632.5e-6 × 0.01 × 0.985222 × 2.511886 ×
-    // 0.999850 = 15.65 µV = −93.89 dBu — below the meter's −60 floor, below the 8i6's 16-bit AD
+    // 30 dB SPL = 632.5 µPa. Condenser at default gain: 632.5e-6 × √2 × 0.01 × 0.985222 ×
+    // 2.511886 × 0.999850 = 22.13 µV = −90.88 dBu — below the meter's −60 floor, below the 8i6's 16-bit AD
     // LSB (1 V/2¹⁵ = 30.5 µV = −88.1 dBu), and below the condenser's own f32 phantom-pedestal
     // cancellation floor (~4 µV). A whisper is simply lost: you need a sensitive mic and
     // a lot of gain. (We assert the buried floor, not a precise recovered magnitude — at high gain
@@ -873,17 +874,17 @@ fn micing_scenario_gain_staging() {
     // --- A dynamic reads ~14 dB below a condenser (same source, same gain) ----------------------
     // 94 dB SPL ≈ 1.0024 Pa, default gain. The ~14 dB gap is emergent from transducer efficiency
     // (5× sensitivity = 13.98 dB) plus the slightly deeper dynamic loading divider (+0.04 dB).
-    //   condenser: 1.0024 × 0.01  × 0.985222 × 2.511886 × 0.999850 = 24.80 mV = −29.89 dBu
-    //   dynamic:   1.0024 × 0.002 × 0.980392 × 2.511886 × 0.999850 =  4.94 mV = −43.91 dBu
+    //   condenser: 1.0024 × √2 × 0.01  × 0.985222 × 2.511886 × 0.999850 = 35.08 mV = −26.88 dBu
+    //   dynamic:   1.0024 × √2 × 0.002 × 0.980392 × 2.511886 × 0.999850 =  6.98 mV = −40.90 dBu
     let condenser = read_in1_peak("condenser_mic", 94.0, MicPreamp::MIN_GAIN, false);
     let dynamic = read_in1_peak("dynamic_mic", 94.0, MicPreamp::MIN_GAIN, false);
     assert!(
-        (condenser - (-29.89)).abs() < 0.1,
-        "condenser at 94 dB SPL / +8 dB: −29.89 dBu, got {condenser}"
+        (condenser - (-26.88)).abs() < 0.1,
+        "condenser at 94 dB SPL / +8 dB: −26.88 dBu, got {condenser}"
     );
     assert!(
-        (dynamic - (-43.91)).abs() < 0.1,
-        "dynamic at 94 dB SPL / +8 dB: −43.91 dBu, got {dynamic}"
+        (dynamic - (-40.90)).abs() < 0.1,
+        "dynamic at 94 dB SPL / +8 dB: −40.90 dBu, got {dynamic}"
     );
     assert!(
         (condenser - dynamic - 14.02).abs() < 0.1,
@@ -892,11 +893,11 @@ fn micing_scenario_gain_staging() {
     );
 
     // --- A cranked amp needs the PAD to avoid clipping ------------------------------------------
-    // 120 dB SPL = 20 Pa, condenser, preamp at ×100 (+40 dB). Post-divider = 20 × 0.01 × 0.985222
-    // = 0.19704 V.
-    //   No PAD: × 100 = 19.70 V → clamped to the 10 V rail (meter 9.9985 V = +22.22 dBu). The
-    //           unclipped ideal is +28.11 dBu, so ~5.9 dB is being clipped off — audible distortion.
-    //   PAD on: × 0.316228 × 100 = 6.231 V → below the rail (meter 6.230 V = +18.11 dBu), clean.
+    // 120 dB SPL = 20 Pa, condenser, preamp at ×100 (+40 dB). Post-divider = 20 × √2 × 0.01 ×
+    // 0.985222 = 0.27866 V.
+    //   No PAD: × 100 = 27.87 V → clamped to the 10 V rail (meter 9.9985 V = +22.22 dBu). The
+    //           unclipped ideal is +31.12 dBu, so ~8.9 dB is being clipped off — audible distortion.
+    //   PAD on: × 0.316228 × 100 = 8.812 V → below the rail (meter 8.811 V = +21.12 dBu), clean.
     let cranked_no_pad = read_in1_peak("condenser_mic", 120.0, 100.0, false);
     let cranked_pad = read_in1_peak("condenser_mic", 120.0, 100.0, true);
     assert!(
@@ -904,12 +905,12 @@ fn micing_scenario_gain_staging() {
         "cranked amp with no PAD pins the 10 V rail at +22.22 dBu (clipping), got {cranked_no_pad}"
     );
     assert!(
-        (cranked_pad - 18.11).abs() < 0.1,
-        "cranked amp with the PAD lands at +18.11 dBu, clear of the rail (no clip), got {cranked_pad}"
+        (cranked_pad - 21.12).abs() < 0.1,
+        "cranked amp with the PAD lands at +21.12 dBu, clear of the rail (no clip), got {cranked_pad}"
     );
     // The PAD dropped the peak below the rail: without it the preamp clips, with it it doesn't.
     assert!(
-        cranked_pad < cranked_no_pad && cranked_pad < 20.0,
+        cranked_pad < cranked_no_pad - 1.0,
         "the PAD must bring the cranked source under the rail: no-pad {cranked_no_pad}, pad {cranked_pad}"
     );
 }
