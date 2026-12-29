@@ -1,11 +1,11 @@
-// Control-param helpers: the live-value map keying, seeding it from the scene, and pushing it to the
-// engine. Pure given their inputs (no Svelte). `SceneSession` owns the `paramValues` $state and
-// `onParamInput` (which touches all three param lanes at once); these are the read/seed/push helpers
-// around it.
+// Control-param helpers: the live-value map keying, seeding it from the scene, and holding on to knob
+// moves across a structural edit. No Svelte. `SceneSession` owns the `paramValues` $state and
+// `onParamInput` (which touches all three param lanes at once); these are the helpers around it. Saved
+// values are never pushed: the engine builds every scene already at them.
 
 import type { Describe, DeviceDescriptor } from "./catalog";
 import type { ControlMessage } from "./engine";
-import type { Scene } from "./scene-store";
+import { type Scene, setSceneParam } from "./scene-store";
 
 // A device-local param's map key: "device:paramId".
 export const key = (device: string, paramId: number): string => `${device}:${paramId}`;
@@ -38,24 +38,48 @@ export function seedParamValues(scene: Scene, describe: Describe): Record<string
   return values;
 }
 
-// Push every device's current param values to the engine — after a (re)build the host re-applies the
-// scene's control values over the queue (they'd glide from the node defaults otherwise).
-export function pushParams(
-  sendFn: (msg: ControlMessage) => void,
-  scene: Scene,
-  describe: Describe,
-  values: Record<string, number>,
-): void {
-  for (const device of scene.patch.devices) {
-    const desc = describe(device.id);
-    if (!desc) continue;
-    for (const p of desc.params) {
-      sendFn({
-        type: "param",
-        device: device.id,
-        paramId: p.id,
-        value: paramValue(values, device.id, desc, p.id),
-      });
+interface HeldMove {
+  device: string;
+  paramId: number;
+  value: number;
+  /** The type `device` had when its knob moved. */
+  typeId: string | undefined;
+}
+
+const typeOf = (scene: Scene, device: string): string | undefined =>
+  scene.patch.devices.find((d) => d.id === device)?.typeId;
+
+// The knob moves made while a structural edit (or the engine's bring-up) is in flight. The accepted
+// edit may replace the whole scene and the values the moves were stored in, so they are kept here and
+// settled afterwards: the scene, the knobs and the engine then agree on the user's latest value.
+export class HeldMoves {
+  #moves = new Map<string, HeldMove>();
+
+  record(scene: Scene, device: string, paramId: number, value: number): void {
+    const typeId = typeOf(scene, device);
+    this.#moves.set(key(device, paramId), { device, paramId, value, typeId });
+  }
+
+  clear(): void {
+    this.#moves.clear();
+  }
+
+  // Write the moves into the accepted `scene`. A device id can come back as a different device (the
+  // bench reuses `dev`), where the same param id is another control, so those moves are skipped.
+  applyTo(scene: Scene): void {
+    for (const { device, paramId, value, typeId } of this.#moves.values()) {
+      if (typeId !== undefined && typeOf(scene, device) === typeId)
+        setSceneParam(scene, device, paramId, value);
     }
+  }
+
+  // Send the value now shown for every moved param, then forget the moves. This covers the skipped ones
+  // too: their live message reached the new device under the same ids and has to be undone.
+  settle(sendFn: (msg: ControlMessage) => void, values: Record<string, number>): void {
+    for (const [k, { device, paramId }] of this.#moves) {
+      const value = values[k];
+      if (value !== undefined) sendFn({ type: "param", device, paramId, value });
+    }
+    this.clear();
   }
 }
