@@ -5,6 +5,9 @@
 //! prose. We install a global allocator that counts every allocation, then check that running
 //! many blocks through a compiled schedule adds **zero** to that count.
 //!
+//! The nodes behind catalog devices are covered by the `devices` crate's own no-alloc test, which loops
+//! over the catalog. This one covers the engine primitives, and nodes no catalog device uses.
+//!
 //! This is a separate integration-test crate (its own binary) so its `#[global_allocator]`
 //! is isolated from the library's unit tests.
 #![allow(
@@ -14,11 +17,11 @@
 )]
 
 use engine::{
-    AnalogRate, BalancedDriver, BalancedReceiver, BitDepth, Cable, ClockDomainId, DaConverter,
-    DcBlocker, EventMessage, EventQueue, EventThru, Farads, GainStage, Graph, InputZ, Lane,
-    MultitrackRecorder, Node, NoiseDensity, Ohms, ParamQueue, Params, PassiveSum, SampleBuffer,
-    SampleRate, SoundFontBank, SoundFontSource, SynthVoice, TestSource, VoltageBuffer, Volts,
-    compile,
+    AdConverter, AnalogRate, BalancedDriver, BalancedReceiver, BitDepth, Cable, ClockDomainId,
+    Compressor, DaConverter, DcBlocker, EventMessage, EventQueue, EventThru, Farads, GainStage,
+    Graph, InputZ, Lane, MultitrackRecorder, Node, NoiseDensity, Ohms, ParamQueue, Params,
+    PassiveSum, SampleBuffer, SampleRate, SoundFontBank, SoundFontSource, SynthVoice, TestSource,
+    VoltageBuffer, Volts, compile,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -59,6 +62,7 @@ fn process_paths_are_allocation_free() {
     voice_with_events_and_params_is_allocation_free();
     multitrack_recorder_is_allocation_free();
     soundfont_chassis_is_allocation_free();
+    compressor_is_allocation_free();
 }
 
 fn analog_chain_is_allocation_free() {
@@ -318,6 +322,52 @@ fn soundfont_chassis_is_allocation_free() {
         before,
         after,
         "SoundFont chassis process allocated {} time(s) over 128 blocks",
+        after - before
+    );
+}
+
+fn compressor_is_allocation_free() {
+    // source → AD → compressor → DA. No catalog device contains a compressor, so the catalog-wide
+    // test doesn't reach it. The 1 V source sits at 0 dBFS, 20 dB over the threshold, so the detector
+    // and the soft-knee gain computer are both working throughout.
+    let (digital, bits) = (SampleRate::new(48_000.0), BitDepth::new(24));
+    let block = 1024;
+    let mut g = Graph::new();
+    let src = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+    let ad = g.add(AdConverter::new(
+        digital,
+        bits,
+        Volts::new(1.0),
+        Ohms::new(1_000_000.0),
+    ));
+    let comp = g.add(
+        Compressor::new(digital, bits, -20.0, 4.0, 1.0, 50.0)
+            .with_knee(6.0)
+            .with_makeup(6.0),
+    );
+    let da = g.add(DaConverter::new(
+        digital,
+        bits,
+        Volts::new(1.0),
+        Ohms::new(150.0),
+    ));
+    g.connect_ideal(src, 0, ad, 0);
+    g.connect_ideal(ad, 0, comp, 0);
+    g.connect_ideal(comp, 0, da, 0);
+    g.set_output(da, 0);
+    let mut sched = compile(g, block, rate(), 0).expect("valid compressor chain");
+    let mut out = VoltageBuffer::zeros(block, rate());
+
+    let before = ALLOCS.load(Ordering::Relaxed);
+    for _ in 0..64 {
+        sched.process(&mut out);
+    }
+    let after = ALLOCS.load(Ordering::Relaxed);
+
+    assert_eq!(
+        before,
+        after,
+        "compressor chain allocated {} time(s) over 64 blocks",
         after - before
     );
 }
