@@ -4,7 +4,7 @@
   // session throughout. The engine/worklet bring-up and control transport live in engine.ts. Controls are rendered
   // **from the fetched device catalog** (not hardcoded ids). Generic by device id throughout.
 
-  import type { DeviceDescriptor, PortKind } from "./catalog";
+  import type { DeviceDescriptor } from "./catalog";
   import { descriptorFor, isPlayable } from "./catalog";
   import { deviceUi } from "./device-ui";
   import { faceplateProps } from "./faceplate-props";
@@ -14,7 +14,7 @@
   import { wireKeyboardInput } from "./keyboard-input.svelte";
   import { SceneSession } from "./session.svelte";
   import { PatchController } from "./patch-controller.svelte";
-  import type { Connection, DeviceInstance } from "./scene";
+  import type { DeviceInstance } from "./scene";
   import { openingScene } from "./scene-store";
   import type { PlacementPreview } from "./effective-placement";
   import {
@@ -31,30 +31,27 @@
   import * as cableView from "./cable-view";
   import { studioCableInput } from "./view-resolver";
   import {
-    type CablePass as CablePassData,
     type CableResolutionInput,
     type ResolvedConnection,
     resolveConnections,
   } from "./cable-resolution";
   import { StagePatching } from "./stage-patching.svelte";
   import EditNotice from "./widgets/EditNotice.svelte";
-  import CablePass from "./widgets/CablePass.svelte";
-  import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
   import * as placement from "./placement";
   import { connectionLosses } from "./bench-watch";
   import * as sceneOps from "./scene-ops";
   import type { Room, Wall } from "./spatial";
-  import Cable from "./widgets/Cable.svelte";
   import CableInspector from "./widgets/CableInspector.svelte";
+  import CableLayer from "./widgets/CableLayer.svelte";
   import FloatingWindow from "./widgets/FloatingWindow.svelte";
   import FocusSurface from "./widgets/FocusSurface.svelte";
+  import HeldCable from "./widgets/HeldCable.svelte";
   import Notice from "./widgets/Notice.svelte";
   import Vu from "./widgets/Vu.svelte";
   import WorldView from "./widgets/WorldView.svelte";
   import type { WorldApi } from "./world-api";
   import { FlipController } from "./flip-controller.svelte";
   import { faceGeometry, geometryContent } from "./face-geometry";
-  import type { DeviceFacing } from "./scene-store";
   import {
     type ResolvedFace,
     type ResolvedObject,
@@ -281,10 +278,6 @@
     }
     if (dragCable) patch.cancel();
   }
-
-  // Connection introspection is pure scene-ops; App binds scene/catalog for cable rendering.
-  const connectionKind = (c: Connection): PortKind =>
-    sceneOps.connectionKind(session.descriptorOf, c);
 
   // --- Device focus windows (sit down at a device: a large, device-specific interaction surface) -----
   // A simple window manager. Each focusable device opens a *non-modal* floating window (`FloatingWindow`)
@@ -585,45 +578,21 @@
 
   {#if session.ready}
     <div class="stage">
-      <!-- Every drawn connection (full cable or portal stub) is resolved once by
-           cable-resolution.ts — its path and its mask passes. The main pass sits in the cable band (rear
-           objects below, front objects above) clipped away from hidden-face owners; a front socket's
-           foreground pass redraws the lead inside its owner, minus everything ordered above it. The hit
-           path lives inside the main pass's clips, so a segment that isn't painted can't be selected. -->
-      {#snippet cablePass(
-        r: Exclude<ResolvedConnection, { kind: "none" }>,
-        pass: CablePassData,
+      {#snippet cableBand(
+        band: "main" | "foreground",
         prefix: string,
+        silhouettes: CableResolutionInput["silhouettes"],
       )}
-        <CablePass {pass} {prefix}>
-          {#if r.kind === "full"}
-            <Cable
-              d={r.path.d}
-              kind={connectionKind(r.connection)}
-              selected={r.key === patching.selectedCable}
-            />
-          {:else}
-            <path
-              class="cable portal"
-              class:selected={r.key === patching.selectedCable}
-              d={r.path.d}
-            />
-          {/if}
-          {#if pass.kind === "main"}
-            <path
-              class="cable-hit"
-              d={r.path.d}
-              role="button"
-              tabindex="-1"
-              aria-label={`select cable ${r.key}`}
-              data-cable={r.key}
-              style:pointer-events={dragCable ? "none" : "stroke"}
-              onkeydown={(e) => {
-                if (e.key === "Enter" || e.key === " ") patching.selectedCable = r.key;
-              }}
-            ></path>
-          {/if}
-        </CablePass>
+        <CableLayer
+          {session}
+          {patch}
+          {patching}
+          cables={drawnCables}
+          {silhouettes}
+          {band}
+          {prefix}
+          hit={{ width: 14, cap: "butt" }}
+        />
       {/snippet}
 
       <!-- A portal's chip: a drag handle at the local physical end + its persisted offset, labelled with
@@ -667,15 +636,9 @@
         gestures={patching.gestures}
       >
         {#snippet cables(api)}
-          <!-- The main pass of every drawn cable and portal stub (the cable paint band). -->
           {#if cableInput}
-            <SilhouetteClips prefix="main" silhouettes={cableInput.silhouettes} />
+            {@render cableBand("main", "main", cableInput.silhouettes)}
           {/if}
-          {#each drawnCables as r (r.key)}
-            {#each r.passes.filter((p) => p.kind === "main") as pass, i (i)}
-              {@render cablePass(r, pass, "main")}
-            {/each}
-          {/each}
         {/snippet}
 
         {#snippet overlay(api)}
@@ -718,53 +681,19 @@
               >
             </g>
           {/if}
-          <!-- Foreground passes: a lead into a visible front socket, redrawn inside its owner minus every
-               object ordered above it — then the portal chips, above all physical content. -->
           {#if cableInput}
-            <SilhouetteClips prefix="fg" silhouettes={cableInput.silhouettes} />
+            {@render cableBand("foreground", "fg", cableInput.silhouettes)}
           {/if}
-          {#each drawnCables as r (r.key)}
-            {#each r.passes.filter((p) => p.kind === "foreground") as pass, i (i)}
-              {@render cablePass(r, pass, "fg")}
-            {/each}
-          {/each}
           {#each drawnCables as r (r.key)}
             {#if r.kind === "portal"}{@render portalChip(r, api)}{/if}
           {/each}
-          <!-- The held lead ("in hand"): re-resolved from its logical source every
-               frame, so it follows device/rack previews, view switches, and settled flips. It paints above
-               the panels, masked only by a hidden-face source's own chassis. Source off-view → a floating
-               end (the banner names where it came from); source mid-flip → no lead, the pick survives. -->
-          {#if patching.held?.kind === "lead" && dragCable}
-            {#each patching.held.passes as pass, i (i)}
-              <CablePass {pass} prefix="fg">
-                <Cable
-                  drag
-                  d={patching.held.path.d}
-                  pending={dragCable.mode === "pending"}
-                  legal={dragCable.over && dragCable.legal}
-                  illegal={dragCable.over && !dragCable.legal}
-                />
-              </CablePass>
-            {/each}
-          {:else if patching.held?.kind === "floating" && dragCable}
-            <circle
-              class="pending-end"
-              class:legal={dragCable.over && dragCable.legal}
-              class:illegal={dragCable.over && !dragCable.legal}
-              cx={dragCable.free.x}
-              cy={dragCable.free.y}
-              r="12"
-            />
-          {/if}
-          {#if dragCable && patch.refusal}
-            <text
-              class="patch-reason-label"
-              data-patch-reason
-              x={dragCable.free.x + 18}
-              y={dragCable.free.y - 18}>{patch.refusal}</text
-            >
-          {/if}
+          <HeldCable
+            {patch}
+            {patching}
+            prefix="fg"
+            dimPending
+            label={{ fontSize: 22, outline: 4, offset: 18 }}
+          />
         {/snippet}
 
         {#snippet controls(itemId)}
@@ -1249,25 +1178,6 @@
     border-style: dashed;
     color: var(--ae-text-muted);
   }
-  /* A patch cable drawn in the world overlay (surface mm; stroke scales with zoom). */
-  .cable {
-    fill: none;
-    stroke: #d98c3c;
-    stroke-width: 6;
-    stroke-linecap: round;
-    opacity: 0.9;
-    pointer-events: none;
-  }
-  /* Wide invisible hit target so a thin cable is easy to click to disconnect. `tabindex=-1` keeps it
-     out of the tab order, so suppressing the click-focus outline (its rectangular path bounding box)
-     costs no keyboard accessibility. */
-  .cable-hit {
-    fill: none;
-    stroke: transparent;
-    stroke-width: 14;
-    cursor: pointer;
-    outline: none;
-  }
   /* A face slot carries presentation identity + state for the lifecycle/patch adapters. It is also the
      frame its socket geometry is measured against: exactly the chassis box. */
   .face-slot {
@@ -1275,28 +1185,6 @@
     height: 100%;
   }
 
-  /* The settled patch lead + the drag rubber-band are the shared <Cable> component (widgets/Cable.svelte),
-     so the scene view and the workbench bench render one recipe. Portals + the pending floating end below
-     are scene-view-only and keep the local `.cable` base. */
-  /* The floating end of a pending cable when its source is on another wall/room (no line to draw). */
-  .pending-end {
-    fill: #d98c3c;
-    stroke: #1b1d20;
-    stroke-width: 3;
-    opacity: 0.9;
-  }
-  .pending-end.legal {
-    fill: #4caf50;
-  }
-  .pending-end.illegal {
-    fill: #d9534f;
-  }
-  /* The currently-selected cable (its inspector is open). */
-  .cable.selected {
-    stroke: #f4a94a;
-    stroke-width: 9;
-    opacity: 1;
-  }
   /* Decorative window to the live room on the front wall (glass pane + mullions + label). */
   .window rect {
     fill: rgba(120, 170, 200, 0.1);
@@ -1313,10 +1201,7 @@
     letter-spacing: var(--ae-legend-spacing);
     text-transform: uppercase;
   }
-  /* A cross-space portal stub + its chip and room label. */
-  .cable.portal {
-    stroke-dasharray: 4 10;
-  }
+  /* A cross-space portal's chip and room label. */
   .portal-dot {
     fill: #d98c3c;
     stroke: #1b1d20;
@@ -1356,15 +1241,6 @@
   }
   .patch-banner .patch-reason {
     color: #f2b8b5;
-  }
-  :global(.patch-reason-label) {
-    fill: #f2b8b5;
-    font-size: 22px;
-    font-weight: 600;
-    paint-order: stroke;
-    stroke: #1b1d20;
-    stroke-width: 4;
-    pointer-events: none;
   }
   .patch-banner button {
     font: inherit;

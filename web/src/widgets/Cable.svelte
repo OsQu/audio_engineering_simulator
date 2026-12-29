@@ -4,8 +4,8 @@
   // reference only, not imported). A settled lead is three stacked strokes (dark shadow, signal-coloured
   // core, thin lit highlight), coloured by the connection's connector kind; the drag rubber-band is a
   // single dashed lead tinted legal/illegal (and lighter while a click-held "pending" cable, scene view).
-  // Widths come from the cable tokens (surface mm — the stage's zoom scales them). Interaction (the click
-  // hit-path, portals, selection state) stays with each view; this is purely the stroke recipe.
+  // Widths come from the cable tokens (surface mm — the stage's zoom scales them). The click hit-path,
+  // portal stubs and selection are CableLayer's; this is purely the stroke recipe.
   import type { PortKind } from "../catalog";
 
   interface Props {

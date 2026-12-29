@@ -18,26 +18,20 @@
   // surface so that machinery can measure jack anchors + draw cables in surface-local space.
 
   import { Camera } from "./camera.svelte";
-  import {
-    type CablePass as CablePassData,
-    type ResolvedConnection,
-    resolveConnections,
-    resolveEndpoint,
-  } from "./cable-resolution";
-  import CablePass from "./widgets/CablePass.svelte";
-  import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
+  import { type ResolvedConnection, resolveConnections, resolveEndpoint } from "./cable-resolution";
   import { beginMove, type MoveDraggable } from "./device-drag";
   import { readStageFrame, stageGestures } from "./stage-gestures";
-  import Cable from "./widgets/Cable.svelte";
   import CableInspector from "./widgets/CableInspector.svelte";
+  import CableLayer from "./widgets/CableLayer.svelte";
   import DeviceChrome from "./widgets/DeviceChrome.svelte";
+  import HeldCable from "./widgets/HeldCable.svelte";
   import type { DeviceDescriptor } from "./catalog";
   import { deviceUi } from "./device-ui";
   import { faceplateProps } from "./faceplate-props";
   import { isFocusable } from "./focus";
   import type { PatchController } from "./patch-controller.svelte";
   import { effectiveFacing } from "./projection";
-  import { connectionKind, toggleBenchFacing } from "./scene-ops";
+  import { toggleBenchFacing } from "./scene-ops";
   import type { SceneSession } from "./session.svelte";
   import { StagePatching } from "./stage-patching.svelte";
   import { footprint, RACK_UNIT_MM } from "./spatial";
@@ -386,45 +380,24 @@
       bind:clientHeight={natH}
       style:transform={camera.transform}
     >
-      <!-- Patch cables, drawn in surface-local coords (the same space the projected socket anchors live in)
-             via the shared cable-view geometry. `pointer-events:none` so jack presses pass through to the
-             faceplates; only each cable's hit-path takes clicks (disabled mid-drag so a release lands on a
-             jack). The cable layer is LAYER_Z.cable; device groups sit in their resolved layer's band around
-             it, so a cable to a front-shown device's hidden rear socket tucks behind its panel. -->
-      {#snippet cablePass(
-        r: Extract<ResolvedConnection, { kind: "full" }>,
-        pass: CablePassData,
-        prefix: string,
-      )}
-        <CablePass {pass} {prefix}>
-          <Cable
-            d={r.path.d}
-            kind={connectionKind(session.descriptorOf, r.connection)}
-            selected={r.key === patching.selectedCable}
-          />
-          {#if pass.kind === "main"}
-            <path
-              class="cable-hit"
-              d={r.path.d}
-              role="button"
-              tabindex="-1"
-              aria-label={`select cable ${r.key}`}
-              data-cable={r.key}
-              style:pointer-events={patch.dragCable ? "none" : "stroke"}
-              onkeydown={(e: KeyboardEvent) => {
-                if (e.key === "Enter" || e.key === " ") patching.selectedCable = r.key;
-              }}
-            ></path>
-          {/if}
-        </CablePass>
+      {#snippet cableBand(band: "main" | "foreground", prefix: string)}
+        <CableLayer
+          {session}
+          {patch}
+          {patching}
+          cables={drawnCables}
+          silhouettes={cableInput.silhouettes}
+          {band}
+          {prefix}
+          hit={{ width: 8, cap: "round" }}
+        />
       {/snippet}
+      <!-- Patch cables, drawn in surface-local coords (the space the projected socket anchors live in). The
+           SVG takes no pointer hits; only each cable's hit path does. Device groups sit in their resolved
+           layer's band around LAYER_Z.cable, so a cable to a front-shown device's hidden rear socket tucks
+           behind its panel. -->
       <svg class="cables" width={natW} height={natH} viewBox="0 0 {natW} {natH}">
-        <SilhouetteClips prefix="bench-main" silhouettes={cableInput.silhouettes} />
-        {#each drawnCables as r (r.key)}
-          {#each r.passes.filter((p) => p.kind === "main") as pass, i (i)}
-            {@render cablePass(r, pass, "bench-main")}
-          {/each}
-        {/each}
+        {@render cableBand("main", "bench-main")}
 
         {#if listening.kind === "socket"}
           <!-- "Listening here": the monitored output tap (what the capture hears). -->
@@ -446,33 +419,13 @@
         viewBox="0 0 {natW} {natH}"
         style:z-index={LAYER_Z["cable-foreground"]}
       >
-        <SilhouetteClips prefix="bench-fg" silhouettes={cableInput.silhouettes} />
-        {#each drawnCables as r (r.key)}
-          {#each r.passes.filter((p) => p.kind === "foreground") as pass, i (i)}
-            {@render cablePass(r, pass, "bench-fg")}
-          {/each}
-        {/each}
-        <!-- The held lead, in hand: above the panels, masked only by a hidden-face source. -->
-        {#if patching.held?.kind === "lead" && patch.dragCable}
-          {#each patching.held.passes as pass, i (i)}
-            <CablePass {pass} prefix="bench-fg">
-              <Cable
-                drag
-                d={patching.held.path.d}
-                legal={patch.dragCable.over && patch.dragCable.legal}
-                illegal={patch.dragCable.over && !patch.dragCable.legal}
-              />
-            </CablePass>
-          {/each}
-        {/if}
-        {#if patch.dragCable && patch.refusal}
-          <text
-            class="patch-reason-label"
-            data-patch-reason
-            x={patch.dragCable.free.x + 6}
-            y={patch.dragCable.free.y - 6}>{patch.refusal}</text
-          >
-        {/if}
+        {@render cableBand("foreground", "bench-fg")}
+        <HeldCable
+          {patch}
+          {patching}
+          prefix="bench-fg"
+          label={{ fontSize: 5, outline: 1, offset: 6 }}
+        />
         {#if listenBadge}
           <g class="listen-badge" data-listen-badge={listenBadge.id}>
             <rect x={listenBadge.x - 92} y={listenBadge.y - 18} width="92" height="14" rx="3" />
@@ -718,27 +671,7 @@
     pointer-events: none;
     z-index: 2; /* LAYER_Z.cable: device groups sit in their resolved layer band around this */
   }
-  /* Wide invisible click target over the thin cable (the visual lead is the shared <Cable>). `tabindex=-1`
-     keeps it out of the tab order, so suppressing the click-focus outline (a huge rectangle around the
-     cable's bounding box) costs no keyboard accessibility. */
-  .cable-hit {
-    fill: none;
-    stroke: transparent;
-    stroke-width: 8px;
-    stroke-linecap: round;
-    cursor: pointer;
-    outline: none;
-  }
   /* "Listening here" marker at the monitored output tap. */
-  .patch-reason-label {
-    fill: #f2b8b5;
-    font-size: 5px;
-    font-weight: 600;
-    paint-order: stroke;
-    stroke: #1b1d20;
-    stroke-width: 1px;
-    pointer-events: none;
-  }
   .tap-marker {
     fill: none;
     stroke: var(--ae-signal-mic-lit, #6cf);
