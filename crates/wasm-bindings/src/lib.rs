@@ -773,12 +773,12 @@ impl SceneEngine {
         HOST_RATE_HZ
     }
 
-    /// The engine's fixed **signal-path group delay** in milliseconds — the modeled AD + DA FIRs plus
-    /// the implicit [`Capture`] decimator (all linear-phase). One component of the round-trip latency
-    /// the page reports; the dominant terms (the browser's `baseLatency` / `outputLatency`) are
-    /// measured JS-side, and the note-stamping quantum (~2.7 ms) is the input-side granularity. Static
-    /// per scene (three matched 161-tap FIRs at 384 kHz ≈ 0.625 ms for the canonical chain). Off the
-    /// hot path.
+    /// The engine's fixed **signal-path group delay** in milliseconds — the longest path to the output
+    /// tap (converter FIRs plus one block per delayed edge) and the implicit [`Capture`] decimator.
+    /// One component of the round-trip latency the page reports; the dominant terms (the browser's
+    /// `baseLatency` / `outputLatency`) are measured JS-side, and the note-stamping quantum (~2.7 ms)
+    /// is the input-side granularity. Static per scene (three matched 161-tap FIRs at 384 kHz ≈
+    /// 0.625 ms for the canonical chain). Off the hot path.
     #[wasm_bindgen(getter)]
     #[must_use]
     pub fn signal_path_latency_ms(&self) -> f64 {

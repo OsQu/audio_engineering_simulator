@@ -243,6 +243,21 @@ mod tests {
     }
 
     #[test]
+    fn a_decaying_tail_ends_in_silence_not_subnormals() {
+        // R·C = 10 kΩ · 1 µF = 10 ms = 3_840 samples at 384 kHz. From 1 V the tail reaches the smallest
+        // normal f32 (2^-126) after 126·ln2 = 87.3 time constants = 335_373 samples. Unflushed it would
+        // stay subnormal until it rounds to zero below 2^-150: 24·ln2·3_840 ≈ 63_880 more samples.
+        let mut f = OnePole::new(Ohms::new(10_000.0), Farads::new(1e-6), rate());
+        f.y = 1.0;
+        let mut tail = VoltageBuffer::zeros(400_000, rate());
+        f.process(&mut tail);
+        let tail = tail.as_slice();
+        assert!(tail[335_000].is_normal(), "still decaying");
+        assert_eq!(tail.iter().filter(|v| v.is_subnormal()).count(), 0);
+        assert!(tail[336_000..].iter().all(|&v| v == 0.0), "then silent");
+    }
+
+    #[test]
     fn capstone_divider_loss_and_treble_rolloff_compose() {
         // High-Z source → cable → a 10 kΩ load: the resistive divider AND the cable LPF
         // act together. The passband gain should equal the divider loss; the corner should
