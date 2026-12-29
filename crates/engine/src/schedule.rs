@@ -531,7 +531,7 @@ impl Schedule {
                     let outs = &mut output_pool[*out_start..*out_start + *out_len];
                     // Hand the node a view of its own smoothers' current (ramped) values.
                     let base = param_base[*node];
-                    let params = Params::new(&param_store[base..base + param_count[*node]]);
+                    let params = Params::new(&param_store[base..base + param_count[*node]], blk);
                     nodes[*node].process(&params, ins, outs);
                 }
                 Step::Edge { src, dst, kind } => {

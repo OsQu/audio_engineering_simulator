@@ -132,7 +132,9 @@ pub trait Node {
     /// **open-circuit** value into `outputs`. Hot path — no allocation, no panic. The slice
     /// lengths are the nodes' total lane counts (sum of each port's
     /// [`lane_count`](crate::InputPort::lane_count)); a node reads a control param at sample `i`
-    /// with [`params.value_at_or`](Params::value_at_or), passing its own field as the fallback.
+    /// with [`params.value_at_or`](Params::value_at_or), passing its own field as the fallback. That
+    /// index counts analog samples; a loop over a digital lane reads through
+    /// [`params.for_samples`](Params::for_samples).
     fn process(&mut self, params: &Params, inputs: &[Lane], outputs: &mut [Lane]);
 
     /// Write this node's current readout values into `out`, in [`readouts()`](Self::readouts) id

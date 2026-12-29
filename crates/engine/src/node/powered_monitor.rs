@@ -126,7 +126,7 @@ mod tests {
             Some(vol) => {
                 // A settled smoother sits at its value (step 0), so it reads `vol` at every sample.
                 let smoothers = [Smoother::new(vol, 0.0, 1.0, 1.0)];
-                m.process(&Params::new(&smoothers), &in_lane, &mut out);
+                m.process(&Params::new(&smoothers, n), &in_lane, &mut out);
             }
         }
         match out.into_iter().next().unwrap() {
