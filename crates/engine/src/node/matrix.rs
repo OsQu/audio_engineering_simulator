@@ -169,18 +169,19 @@ impl Node for Matrix {
     }
 
     fn process(&mut self, params: &Params, inputs: &[Lane], outputs: &mut [Lane]) {
-        // Output j = Σ_i in_i · g[i][j], accumulated in f64. Gains are read per sample so a routing
-        // change de-zippers across the block. No alloc, no panic (indexing avoided via iterators /
-        // `get`), no locks.
+        // Output j = Σ_i in_i · g[i][j], accumulated in f64. Gains are read per sample, on the
+        // output lane's clock, so a routing change de-zippers across the whole block. No alloc, no
+        // panic (indexing avoided via iterators / `get`), no locks.
         let m = self.m_out;
         for (j, out_lane) in outputs.iter_mut().enumerate() {
+            let gains = params.for_samples(out_lane.sample());
             let out = out_lane.sample_mut().as_mut_slice();
             for (s, o) in out.iter_mut().enumerate() {
                 let mut acc = 0.0_f64;
                 for (i, in_lane) in inputs.iter().enumerate() {
                     let x = in_lane.sample().as_slice().get(s).copied().unwrap_or(0.0);
                     let fallback = self.defaults.get(i * m + j).copied().unwrap_or(0.0);
-                    let g = params.value_at_or(Self::crosspoint(i, j, m), s, fallback);
+                    let g = gains.value_at_or(Self::crosspoint(i, j, m), s, fallback);
                     acc += f64::from(x) * f64::from(g);
                 }
                 *o = acc as f32;
@@ -281,7 +282,7 @@ mod tests {
             Smoother::new(0.0, 0.0, Matrix::MAX_GAIN, 1.0),
             Smoother::new(0.0, 0.0, Matrix::MAX_GAIN, 1.0),
         ];
-        mx.process(&Params::new(&smoothers), &input, &mut out);
+        mx.process(&Params::new(&smoothers, 8 * 8), &input, &mut out);
         assert!(
             out[0].sample().as_slice().iter().all(|&s| s == 0.0),
             "out0 unrouted"

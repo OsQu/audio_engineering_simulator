@@ -16,11 +16,14 @@ use crate::signal::{AnalogRate, VoltageBuffer, Volts};
 ///   rolloff ([`Cable::lowpass`]);
 /// - the optional **pickup** ([`with_pickup`](Self::with_pickup)) is broadband interference (EMI)
 ///   coupling *onto* the wire as a noise voltage. It couples **common-mode** — equally onto every
-///   conductor — so on a balanced pair it cancels at the receiver difference. The schedule gives
-///   the edge its own seeded stream and adds the *same* per-sample draw to each conductor.
+///   conductor the source drives — so on a balanced pair it cancels at the receiver difference. The
+///   schedule gives the edge its own seeded stream and adds the *same* per-sample draw to each.
 /// - the optional **hum** ([`with_hum`](Self::with_hum)) is a 50/60 Hz ground-loop tone, also
-///   **common-mode** — the same sine on every conductor — so balanced rejects it and unbalanced
-///   carries it. Its phase is seeded from the edge stream for determinism.
+///   **common-mode** — the same sine on every driven conductor — so balanced rejects it and
+///   unbalanced carries it. Its phase is seeded from the edge stream for determinism.
+///
+/// An unbalanced source into a balanced *input* is still an unbalanced line: its plug shorts the
+/// cold pin to ground, only the hot leg picks up interference, and none of it is rejected.
 ///
 /// `r` and `c` describe the cable's **differential** path; on a balanced edge the schedule
 /// applies the same divider gain and an independent one-pole to each conductor.

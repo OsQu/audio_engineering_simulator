@@ -45,7 +45,7 @@ pub use node::{
     ThreeBandEq, VuMeter,
 };
 pub use noise::NoiseDensity;
-pub use param::{ParamDecl, ParamHandle, ParamId, ParamQueue, Params};
+pub use param::{ParamDecl, ParamHandle, ParamId, ParamQueue, Params, SampleParams};
 pub use port::{AcousticFace, AudioFormat, DigitalFace, EventFace, InputPort, OutputPort};
 pub use readout::{ReadoutDecl, ReadoutHandle, ReadoutId};
 pub use rng::Rng;

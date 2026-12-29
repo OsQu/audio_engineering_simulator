@@ -530,7 +530,11 @@ mod tests {
 
         let smoothers = params(1.0, 1.0, 1.0, 0.0); // pad engaged
         let mut out = [Lane::Voltage(VoltageBuffer::zeros(32, rate()))];
-        p.process(&Params::new(&smoothers), &inp, &mut out);
+        p.process(
+            &Params::new(&smoothers, out[0].voltage().len()),
+            &inp,
+            &mut out,
+        );
         let padded = out[0].voltage().get(0).get();
         assert_relative_eq!(padded, 0.316_227_77, epsilon = 1e-5);
         // Ratio to the un-padded 1.0 V input is −10 dB.
@@ -552,7 +556,11 @@ mod tests {
                     Lane::Voltage(VoltageBuffer::zeros(buf.len(), buf.rate())),
                 ];
                 let mut out = [Lane::Voltage(VoltageBuffer::zeros(buf.len(), buf.rate()))];
-                p.process(&Params::new(&smoothers), &inp, &mut out);
+                p.process(
+                    &Params::new(&smoothers, out[0].voltage().len()),
+                    &inp,
+                    &mut out,
+                );
                 buf.as_mut_slice()
                     .copy_from_slice(out[0].voltage().as_slice());
             })
@@ -578,7 +586,11 @@ mod tests {
                 Lane::Voltage(VoltageBuffer::zeros(buf.len(), buf.rate())),
             ];
             let mut out = [Lane::Voltage(VoltageBuffer::zeros(buf.len(), buf.rate()))];
-            p.process(&Params::new(&smoothers), &inp, &mut out);
+            p.process(
+                &Params::new(&smoothers, out[0].voltage().len()),
+                &inp,
+                &mut out,
+            );
             buf.as_mut_slice()
                 .copy_from_slice(out[0].voltage().as_slice());
         });
@@ -700,7 +712,11 @@ mod tests {
         let inp = [Lane::Voltage(hot), Lane::Voltage(cold)];
         let smoothers = params(4.0, 0.0, 0.0, 0.0); // powered off
         let mut out = [Lane::Voltage(VoltageBuffer::zeros(32, rate()))];
-        p.process(&Params::new(&smoothers), &inp, &mut out);
+        p.process(
+            &Params::new(&smoothers, out[0].voltage().len()),
+            &inp,
+            &mut out,
+        );
         assert!(out[0].voltage().as_slice().iter().all(|&v| v == 0.0));
     }
 
@@ -816,7 +832,7 @@ mod tests {
             ];
             let sm = params(1.0, 1.0, pad, 0.0);
             let mut out = [Lane::Voltage(VoltageBuffer::zeros(n, rate()))];
-            p.process(&Params::new(&sm), &ins, &mut out);
+            p.process(&Params::new(&sm, out[0].voltage().len()), &ins, &mut out);
             out[0].voltage().as_slice().to_vec()
         };
         assert_eq!(
@@ -839,7 +855,7 @@ mod tests {
         ];
         let sm = params(50.0, 0.0, 0.0, 0.0); // powered off
         let mut out = [Lane::Voltage(VoltageBuffer::zeros(n, rate()))];
-        p.process(&Params::new(&sm), &ins, &mut out);
+        p.process(&Params::new(&sm, out[0].voltage().len()), &ins, &mut out);
         assert!(out[0].voltage().as_slice().iter().all(|&v| v == 0.0));
     }
 

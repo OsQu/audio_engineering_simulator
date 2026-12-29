@@ -409,6 +409,12 @@ impl SceneEngine {
         Ok(())
     }
 
+    /// `scene`'s signal-path group delay plus the capture decimator's, in milliseconds.
+    fn latency_ms(&self, scene: &BuiltScene) -> f64 {
+        let samples = scene.schedule().group_delay_samples() + self.capture.group_delay_samples();
+        samples / ANALOG_RATE_HZ * 1000.0
+    }
+
     /// Free the scene the last install retired, if any. Called from every entry point the worklet
     /// reaches from a message handler — never from `render_quantum` or the getters/drain it calls
     /// from `process()`.
@@ -599,13 +605,28 @@ impl SceneEngine {
 
     /// The per-instance device descriptors of the scene queued by [`load_patch`](Self::load_patch)
     /// (not yet installed), or `null` if none is pending. The worklet reads them right after
-    /// `load_patch`, off the render callback, and posts them once the swap installs.
+    /// `load_patch`, off the render callback, and posts them with the acceptance: a suspended context
+    /// never renders, so the page can't wait for the install to learn what it is showing.
     ///
     /// # Errors
     /// Returns the serializer error as a `JsValue` if serialization fails (it does not in practice).
     pub fn pending_device_descriptors(&self) -> Result<JsValue, JsValue> {
         match &self.pending {
             Some(pending) => descriptors_to_js(&pending.scene),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    /// The queued scene's [`connection_losses`](Self::connection_losses), or `null` if none is
+    /// pending. Read alongside [`pending_device_descriptors`](Self::pending_device_descriptors).
+    ///
+    /// # Errors
+    /// Returns the serializer error as a `JsValue` if serialization fails (it does not in practice).
+    pub fn pending_connection_losses(&self) -> Result<JsValue, JsValue> {
+        match &self.pending {
+            Some(pending) => {
+                serde_wasm_bindgen::to_value(pending.scene.connection_losses()).map_err(Into::into)
+            }
             None => Ok(JsValue::NULL),
         }
     }
@@ -782,14 +803,21 @@ impl SceneEngine {
     /// The engine's fixed **signal-path group delay** in milliseconds — the modeled AD + DA FIRs plus
     /// the implicit [`Capture`] decimator (all linear-phase). One component of the round-trip latency
     /// the page reports; the dominant terms (the browser's `baseLatency` / `outputLatency`) are
-    /// measured JS-side, and the note-stamping quantum (~2.7 ms) is the input-side granularity. A
-    /// constant for the pinned patch (three matched 161-tap FIRs at 384 kHz ≈ 0.625 ms). Off the hot path.
+    /// measured JS-side, and the note-stamping quantum (~2.7 ms) is the input-side granularity. Static
+    /// per scene (three matched 161-tap FIRs at 384 kHz ≈ 0.625 ms for the canonical chain). Off the
+    /// hot path.
     #[wasm_bindgen(getter)]
     #[must_use]
     pub fn signal_path_latency_ms(&self) -> f64 {
-        let samples =
-            self.current.schedule().group_delay_samples() + self.capture.group_delay_samples();
-        samples / ANALOG_RATE_HZ * 1000.0
+        self.latency_ms(&self.current)
+    }
+
+    /// The queued scene's [`signal_path_latency_ms`](Self::signal_path_latency_ms), or `undefined` if
+    /// none is pending. Read alongside
+    /// [`pending_device_descriptors`](Self::pending_device_descriptors).
+    #[must_use]
+    pub fn pending_signal_path_latency_ms(&self) -> Option<f64> {
+        self.pending.as_ref().map(|p| self.latency_ms(&p.scene))
     }
 }
 
@@ -1184,6 +1212,35 @@ mod tests {
             "expected 0.625 ms, got {}",
             engine.signal_path_latency_ms()
         );
+    }
+
+    /// A queued scene reports its own latency before any render installs it. Hand calc: a lone synth
+    /// has only the capture decimator, 80 / 384 000 Hz = 0.208333 ms; the queued canonical chain has
+    /// three FIRs = 0.625 ms.
+    #[test]
+    fn queued_scene_reports_its_latency_before_install() {
+        let lone_synth = Patch {
+            devices: vec![dev("synth", "synth_voice")],
+            connections: vec![],
+            output: PortRef {
+                device: "synth".into(),
+                port: 0,
+            },
+        };
+        let mut engine = SceneEngine::from_patch(&lone_synth).expect("builds");
+        assert!(engine.pending_signal_path_latency_ms().is_none());
+
+        engine.queue_patch(&canonical_patch()).expect("builds");
+        let pending = engine
+            .pending_signal_path_latency_ms()
+            .expect("a scene is queued");
+        assert!((pending - 0.625).abs() < 1e-6, "got {pending}");
+        let live = engine.signal_path_latency_ms();
+        assert!((live - 0.208_333).abs() < 1e-6, "got {live}");
+
+        engine.render_quantum();
+        assert!(engine.pending_signal_path_latency_ms().is_none());
+        assert!((engine.signal_path_latency_ms() - 0.625).abs() < 1e-6);
     }
 
     /// The exposed buffer geometry is the pinned config, and the pointer is real — the contract JS

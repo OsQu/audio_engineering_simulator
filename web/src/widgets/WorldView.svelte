@@ -25,7 +25,7 @@
   import { beginMove, type MoveDraggable } from "../device-drag";
   import type { SocketPick } from "../patch-targets";
   import { readStageFrame, stageGestures } from "../stage-gestures";
-  import { type Rect2, snapToGrid } from "../spatial";
+  import type { Rect2 } from "../spatial";
   import { LAYER_Z, type ObjectLayer } from "../view-resolution";
   import type { SurfacePoint, WorldApi } from "../world-api";
   import DeviceChrome from "./DeviceChrome.svelte";
@@ -59,9 +59,6 @@
     canPlace?: (id: string, x: number, y: number) => boolean;
     /** When this changes (e.g. the shown space switches), the camera re-frames the new content. */
     fitKey?: string;
-    /** Free-placement grid step, world mm. A dragged/nudged item's position snaps to this grid for
-     *  easier alignment (0 ⇒ no snapping). Rack mounting still snaps to U-slots in the parent's commit. */
-    gridStep?: number;
     /** Optional content drawn in the surface's own coordinate space, on top of the gear (e.g. patch
      *  cables). Handed a {@link WorldApi} so the parent can place things without touching the transform.
      *  The world layer stays ignorant of what this is — the standing WebGL escape hatch. */
@@ -96,7 +93,6 @@
     onPreviewCancel,
     canPlace,
     fitKey,
-    gridStep = 0,
     overlay,
     cables,
     api = $bindable(),
@@ -182,19 +178,19 @@
     if (!step) return;
     e.preventDefault();
     userAdjusted = true;
-    const x = snapToGrid(it.rect.x + step[0], gridStep);
-    const y = Math.max(0, snapToGrid(it.rect.y + step[1], gridStep));
+    const x = it.rect.x + step[0];
+    const y = Math.max(0, it.rect.y + step[1]);
     if (legalAt(it.id, x, y)) onMoveTo(it.id, x, y);
   }
 
-  // A device's move gesture: the pointer delta ÷ zoom, y-up, grid-snapped, floor-clamped, legality-gated;
-  // candidates feed the parent's placement preview and a legal release commits it.
+  // A device's move gesture: the pointer delta ÷ zoom, y-up, floor-clamped, legality-gated.
+  // Candidates feed the parent's placement preview, which snaps them to the grid or a rack slot, and a
+  // legal release commits one.
   function moveParams(it: WorldItem): MoveDraggable {
     return {
       origin: () => ({ x: it.rect.x, y: it.rect.y }),
       scale: () => camera.zoom,
       invertY: true,
-      gridStep,
       clampFloor: true,
       canPlace: (x, y) => legalAt(it.id, x, y),
       onStart: () => {

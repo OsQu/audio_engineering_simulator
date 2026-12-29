@@ -20,7 +20,6 @@
     deviceById,
     deviceRect,
     effectiveFacing,
-    GRID_MM,
     isRack,
     type LayoutCtx,
     type PlacedItem,
@@ -748,7 +747,6 @@
         onPreviewCommit={commitPlacementPreview}
         onPreviewCancel={clearPlacementPreview}
         fitKey={`${currentSpace}:${currentView}`}
-        gridStep={GRID_MM}
         bind:api={worldApi}
         gestures={studioGestures}
       >

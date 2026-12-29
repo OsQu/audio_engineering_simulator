@@ -1482,6 +1482,110 @@ mod routing_matrix {
             "after the crosspoint move the output carries in1 (0.25 V), no recompile"
         );
     }
+
+    /// 0.5 V DC into an AD (1 V reference) at `digital_hz`, routed through a 1×1 matrix that starts
+    /// closed or open per `crosspoint`. Returns the schedule and the two digital nodes.
+    fn steady_digital_chain(
+        digital_hz: f64,
+        crosspoint: f32,
+        block: usize,
+    ) -> (Schedule, NodeId, NodeId) {
+        let (fs, bits) = (SampleRate::new(digital_hz), BitDepth::new(24));
+        let mut g = Graph::new();
+        let src = g.add(TestSource::new(Volts::new(0.5), Ohms::new(1.0)));
+        let ad = g.add(AdConverter::new(fs, bits, Volts::new(1.0), Ohms::new(1e9)));
+        let mx = g.add(Matrix::new(fs, bits, 1, 1, vec![crosspoint]));
+        g.connect_ideal(src, 0, ad, 0);
+        g.connect_ideal(ad, 0, mx, 0);
+        // The host tap must be analog; the tests read the matrix's own output lane instead, before
+        // any reconstruction filter could smear a step.
+        g.set_output(src, 0);
+        let mut sched = compile(g, block, rate(), 0).expect("digital chain compiles");
+        let mut out = VoltageBuffer::zeros(block, rate());
+        for _ in 0..10 {
+            sched.process(&mut out); // settle the anti-alias filter
+        }
+        (sched, ad, mx)
+    }
+
+    /// Move `param` of `node` to `target` and collect matrix `mx`'s output over the next 10 blocks.
+    fn glide(
+        sched: &mut Schedule,
+        node: NodeId,
+        param: ParamId,
+        target: f32,
+        mx: NodeId,
+    ) -> Vec<f32> {
+        let lane = sched
+            .steps
+            .iter()
+            .find_map(|s| match s {
+                Step::Node {
+                    node, out_start, ..
+                } if *node == mx.0 => Some(*out_start),
+                _ => None,
+            })
+            .expect("the matrix is scheduled");
+        let handle = sched.param(node, param).expect("declared param");
+        let mut q = ParamQueue::with_capacity(1);
+        q.set(handle, target);
+        let mut out = VoltageBuffer::zeros(sched.block_len(), rate());
+        let mut collected = Vec::new();
+        for _ in 0..10 {
+            sched.process_with_params(&mut out, &mut q);
+            collected.extend_from_slice(sched.output_pool[lane].sample().as_slice());
+        }
+        collected
+    }
+
+    /// Assert that `samples` is one straight 5 ms ramp between 0 and 0.5, at `digital_hz`.
+    ///
+    /// The 5 ms glide lasts 0.005·fs digital samples, so on a steady 0.5 signal each sample may move
+    /// by 0.5 / (0.005·fs): at 48 kHz, 0.5/240 ≈ 0.0021. Reading the glide at the digital index
+    /// instead plays only the first 1/M of each block's ramp and jumps the rest at the boundary: with
+    /// M = 8 and a 960-sample block, 0.5·(960 − 119)/1920 ≈ 0.22, a hundred times larger.
+    fn assert_glides(samples: &[f32], from: f32, to: f32, digital_hz: f64) {
+        let glide_len = 0.005 * digital_hz;
+        let ideal_step = 0.5 / glide_len;
+        let max_step = samples
+            .windows(2)
+            .map(|w| f64::from((w[1] - w[0]).abs()))
+            .fold(0.0, f64::max);
+        assert!(
+            max_step < ideal_step * 1.01,
+            "{digital_hz} Hz: largest step {max_step}, ideal {ideal_step}"
+        );
+        // It takes the full 5 ms: at the start value on the first sample, halfway at the midpoint,
+        // and at the target from the end of the glide on.
+        let glide_len = glide_len as usize;
+        assert!((samples[0] - from).abs() < 1e-4);
+        assert!((samples[glide_len / 2] - 0.25).abs() < 1e-4);
+        assert!(samples[glide_len..].iter().all(|s| (s - to).abs() < 1e-4));
+    }
+
+    /// Converter rates giving M = 16, 8, 4, 3 and 2 against the 384 kHz analog rate.
+    const DIGITAL_RATES: [f64; 5] = [24_000.0, 48_000.0, 96_000.0, 128_000.0, 192_000.0];
+
+    /// Half the 1920-sample glide, and a whole number of digital samples at every rate above.
+    const GLIDE_BLOCK: usize = 960;
+
+    #[test]
+    fn a_crosspoint_move_glides_without_a_step_at_any_rate_ratio() {
+        for hz in DIGITAL_RATES {
+            let (mut sched, _, mx) = steady_digital_chain(hz, 0.0, GLIDE_BLOCK);
+            let out = glide(&mut sched, mx, Matrix::crosspoint(0, 0, 1), 1.0, mx);
+            assert_glides(&out, 0.0, 0.5, hz);
+        }
+    }
+
+    #[test]
+    fn an_ad_power_off_glides_without_a_step_at_any_rate_ratio() {
+        for hz in DIGITAL_RATES {
+            let (mut sched, ad, mx) = steady_digital_chain(hz, 1.0, GLIDE_BLOCK);
+            let out = glide(&mut sched, ad, AdConverter::POWERED, 0.0, mx);
+            assert_glides(&out, 0.5, 0.0, hz);
+        }
+    }
 }
 
 /// **Delayed edges** — the round-trip-latency seam. A delayed edge is cut from the topological sort (so
