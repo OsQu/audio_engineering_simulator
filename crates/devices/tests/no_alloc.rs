@@ -464,12 +464,13 @@ fn turn_knobs(knobs: &[Knob], block: usize, params: &mut ParamQueue) {
     }
 }
 
-/// Press or release one note per block on every open event input, mid-block. Presses outpace
-/// releases, so instruments hold several voices.
+/// Press or release one note per block on every open event input, mid-block. A release names the
+/// latest note, the only one a last-note-priority voice lets go of. Presses outpace releases, so
+/// polyphonic instruments still hold several voices.
 fn play_notes(inputs: &[EventInputId], block: usize, events: &mut EventQueue) {
     let note = 48 + (block % 24) as u8;
     let message = if block % 4 == 3 {
-        EventMessage::NoteOff { note: note - 3 }
+        EventMessage::NoteOff { note: note - 1 }
     } else {
         EventMessage::NoteOn {
             note,
