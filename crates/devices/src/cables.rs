@@ -22,6 +22,7 @@
 
 use crate::catalog::{Connector, PortKind};
 use serde::Serialize;
+use std::ops::RangeInclusive;
 
 /// One cable type the UI can offer — a realistic R·C preset plus a connector kind. Numeric fields are SI
 /// (ohms, farads); `length_m` is informational (the nominal length the R·C was authored at, and the seam
@@ -154,6 +155,13 @@ pub fn cable_types() -> Vec<CableType> {
         })
         .collect()
 }
+
+/// The series resistances a patch may give a cable, ohms. The top is an open circuit for audio purposes:
+/// far past any real lead, and far below where the divider arithmetic would lose meaning.
+pub(crate) const CABLE_RESISTANCE_OHMS: RangeInclusive<f32> = 0.0..=1.0e6;
+
+/// The shunt capacitances a patch may give a cable, farads. At ~100 pF/m the top is 10 km of coax.
+pub(crate) const CABLE_CAPACITANCE_FARADS: RangeInclusive<f32> = 0.0..=1.0e-6;
 
 /// Whether the named cable physically mates with `a` and `b`, regardless of which end the user starts
 /// dragging from. This is the cable-mediated complement to direct jack compatibility.

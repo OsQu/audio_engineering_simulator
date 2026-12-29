@@ -797,7 +797,9 @@ mod tests {
     use super::*;
 
     // --- SceneEngine: built from a scene, controlled generically, hot-swappable. -------------------
-    use devices::{ConfigSetting, Connection, DeviceInstance, ParamSetting, Patch, PortRef};
+    use devices::{
+        CableSpec, ConfigSetting, Connection, DeviceInstance, ParamSetting, Patch, PortRef,
+    };
 
     fn dev(id: &str, type_id: &str) -> DeviceInstance {
         DeviceInstance {
@@ -980,6 +982,42 @@ mod tests {
             sounding > 0.05,
             "expected audible output after note_on, got {sounding}"
         );
+    }
+
+    /// A replacement scene with a bad number is refused, and the live one plays on.
+    #[test]
+    fn a_bad_number_in_a_patch_leaves_the_live_scene_playing() {
+        let mut engine =
+            SceneEngine::from_patch(&canonical_patch()).expect("canonical patch builds");
+        engine.note_on("synth", NOTE, 100);
+        assert!(peak_over(&mut engine, 32) > 0.05);
+
+        let mut shorted = canonical_patch();
+        shorted.connections[0].cable = Some(CableSpec {
+            type_id: None,
+            resistance_ohms: -1.0,
+            capacitance_farads: 0.0,
+        });
+        let mut oversized = canonical_patch();
+        let mut computer = dev("pc", "computer");
+        computer.config = vec![ConfigSetting {
+            key: "track_count".into(),
+            value: 1.0e9,
+        }];
+        oversized.devices.push(computer);
+        let mut detuned = canonical_patch();
+        detuned.devices[0].params = vec![ParamSetting {
+            id: 0,
+            value: f32::INFINITY,
+        }];
+
+        for patch in [shorted, oversized, detuned] {
+            engine
+                .queue_patch(&patch)
+                .expect_err("a bad number is refused");
+            let peak = peak_over(&mut engine, 8);
+            assert!(peak > 0.05, "the held note still sounds, got {peak}");
+        }
     }
 
     #[test]

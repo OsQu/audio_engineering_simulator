@@ -13,7 +13,7 @@
 //!    the scene. Only later changes, which arrive over the host's param queue, de-zipper.
 //!
 //! Everything fallible lives here, off the audio thread: an unknown type, a dangling device reference,
-//! a port out of range, or an engine [`CompileError`] (domain mismatch, cycle, …) becomes a
+//! a port out of range, a config, param or cable value outside its limits, or an engine [`CompileError`] (domain mismatch, cycle, …) becomes a
 //! [`BuildError`] — never a panic. The caller (the worklet) turns that into a legible message.
 
 use std::collections::BTreeMap;
@@ -31,6 +31,8 @@ use crate::catalog::{
     PortDomain, connectors_compatible, instantiate_described,
 };
 use crate::scene::{CableSpec, Connection, Patch, PortRef};
+
+mod validate;
 
 /// Why assembling a [`Patch`] failed — all caught off the audio thread (the hot path never sees a
 /// patch). Each variant names the offending scene element so the UI can point at it.
@@ -75,6 +77,39 @@ pub enum BuildError {
     /// A connection is flagged **duplex** but one of its endpoints isn't a duplex jack (no
     /// `duplex_partner`), so there's no paired port to carry the reverse leg. Names the offending port.
     NotDuplex { device: String, port: u32 },
+    /// A device's structural config is not finite or lies outside its descriptor's limits.
+    ConfigOutOfRange {
+        device: String,
+        key: String,
+        value: f32,
+        min: f32,
+        max: f32,
+    },
+    /// A selector config names a value that isn't one of its descriptor's options.
+    ConfigNotAnOption {
+        device: String,
+        key: String,
+        value: f32,
+    },
+    /// A saved param value is not finite or lies outside its descriptor's range.
+    ParamOutOfRange {
+        device: String,
+        param: u32,
+        label: String,
+        value: f32,
+        min: f32,
+        max: f32,
+    },
+    /// A connection's cable has a non-finite or out-of-range electrical value. Names both ends.
+    CableOutOfRange {
+        from: PortRef,
+        to: PortRef,
+        /// What is out of range, with its unit: "resistance (ohms)" or "capacitance (farads)".
+        quantity: &'static str,
+        value: f32,
+        min: f32,
+        max: f32,
+    },
     /// The engine rejected the assembled graph (domain mismatch, cycle, indivisible rate, …).
     Compile(CompileError),
 }
@@ -121,6 +156,43 @@ impl fmt::Display for BuildError {
             Self::NotDuplex { device, port } => {
                 write!(f, "device {device:?} port {port} is not a duplex jack")
             }
+            Self::ConfigOutOfRange {
+                device,
+                key,
+                value,
+                min,
+                max,
+            } => write!(
+                f,
+                "device {device:?} config {key:?} is {value}, outside {min} to {max}"
+            ),
+            Self::ConfigNotAnOption { device, key, value } => write!(
+                f,
+                "device {device:?} config {key:?} is {value}, which is not one of its options"
+            ),
+            Self::ParamOutOfRange {
+                device,
+                param,
+                label,
+                value,
+                min,
+                max,
+            } => write!(
+                f,
+                "device {device:?} param {param} ({label}) is {value}, outside {min} to {max}"
+            ),
+            Self::CableOutOfRange {
+                from,
+                to,
+                quantity,
+                value,
+                min,
+                max,
+            } => write!(
+                f,
+                "cable {:?} port {} -> {:?} port {}: {quantity} is {value}, outside {min} to {max}",
+                from.device, from.port, to.device, to.port
+            ),
             Self::Compile(e) => write!(f, "compile error: {e:?}"),
         }
     }
@@ -476,7 +548,7 @@ fn duplex_reverse(
 ///
 /// # Errors
 /// Returns a [`BuildError`] for an unknown device type, a dangling device reference, a port out of
-/// range, or an engine [`CompileError`].
+/// range, a non-finite or out-of-range config, param or cable value, or an engine [`CompileError`].
 pub fn build_patch(
     patch: &Patch,
     block_len: usize,
@@ -511,6 +583,7 @@ pub fn build_patch_with_assets(
                 id: device.id.clone(),
             });
         }
+        validate::configs(device)?; // before any node is built from them
         let config = DeviceConfig::new(&device.config);
         let (built, descriptor) =
             instantiate_described(&device.type_id, &config, &mut graph, &context)?.ok_or_else(
@@ -519,6 +592,7 @@ pub fn build_patch_with_assets(
                     type_id: device.type_id.clone(),
                 },
             )?;
+        validate::params(device, &descriptor)?;
         devices.insert(device.id.clone(), built);
         descs.insert(device.id.clone(), descriptor);
     }
@@ -528,6 +602,7 @@ pub fn build_patch_with_assets(
     //    devices' internal edges) so its baked loading loss can be read back after compile.
     let mut connection_edges: Vec<usize> = Vec::with_capacity(patch.connections.len());
     for conn in &patch.connections {
+        validate::cable(conn)?;
         // Record the **forward** edge's index so its baked loading loss reads back 1:1 with
         // `patch.connections`. A duplex link's reverse leg is added to the graph below but not tracked
         // here (it's digital — no resistive loss to report), keeping the loss vector aligned.

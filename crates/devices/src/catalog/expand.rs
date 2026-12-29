@@ -474,26 +474,6 @@ fn describe_face(entry: &CatalogEntry, face: &FaceExpansion) -> DeviceDescriptor
         })
         .collect();
 
-    // Structural config toggles, straight from the entry (hand-authored; no engine truth to derive).
-    let configs = entry
-        .configs
-        .iter()
-        .map(|c| ConfigDescriptor {
-            key: c.key.to_owned(),
-            label: c.label.to_owned(),
-            kind: c.kind,
-            default: c.default,
-            options: c
-                .options
-                .iter()
-                .map(|option| ConfigOption {
-                    label: option.label.to_owned(),
-                    value: option.value,
-                })
-                .collect(),
-        })
-        .collect();
-
     DeviceDescriptor {
         type_id: entry.type_id.to_owned(),
         name: entry.name.to_owned(),
@@ -501,7 +481,7 @@ fn describe_face(entry: &CatalogEntry, face: &FaceExpansion) -> DeviceDescriptor
         params,
         ports,
         readouts,
-        configs,
+        configs: describe_configs(entry),
     }
 }
 
@@ -512,4 +492,34 @@ fn describe_face(entry: &CatalogEntry, face: &FaceExpansion) -> DeviceDescriptor
 #[must_use]
 pub fn describe_device(type_id: &str, config: &DeviceConfig) -> Option<DeviceDescriptor> {
     entry(type_id).map(|entry| describe(entry, config))
+}
+
+/// The structural configs of device type `type_id`, or `None` if the type is unknown. Reads the entry
+/// alone, so a patch's config can be checked against it before any node is built from that config.
+pub fn config_descriptors(type_id: &str) -> Option<Vec<ConfigDescriptor>> {
+    entry(type_id).map(describe_configs)
+}
+
+/// An entry's structural configs, straight from its authored metadata (no engine truth to derive).
+fn describe_configs(entry: &CatalogEntry) -> Vec<ConfigDescriptor> {
+    entry
+        .configs
+        .iter()
+        .map(|c| ConfigDescriptor {
+            key: c.key.to_owned(),
+            label: c.label.to_owned(),
+            kind: c.kind,
+            min: c.min,
+            max: c.max,
+            default: c.default,
+            options: c
+                .options
+                .iter()
+                .map(|option| ConfigOption {
+                    label: option.label.to_owned(),
+                    value: option.value,
+                })
+                .collect(),
+        })
+        .collect()
 }
