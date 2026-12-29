@@ -141,8 +141,8 @@ impl Node for DaConverter {
 
         // 2. De-calibrate: full scale ±1.0 → ±reference volts. Linear, so it commutes with stage 1.
         //    Then 3. gate by `powered` (last, like `GainStage`). The output is analog-rate, so the
-        //    smoothed gate is read per-sample with `value_at(i)` directly (no `i·M` — the AD's
-        //    concern), matching the once-per-block smoother advance for a click-free transition.
+        //    smoothed gate is read per-sample with `value_at_or(i)` directly, matching the
+        //    once-per-block smoother advance for a click-free transition.
         let reference = self.reference;
         for (i, v) in out.iter_mut().enumerate() {
             let powered = params.value_at_or(Self::POWERED, i, 1.0);
@@ -244,7 +244,7 @@ mod tests {
         let mut out = [Lane::Voltage(VoltageBuffer::zeros(960 * 8, hi()))];
         // POWERED (id 0) settled at 0: value_at(i) == 0 for all i.
         let smoothers = [Smoother::new(0.0, 0.0, 1.0, 1.0)];
-        let params = Params::new(&smoothers);
+        let params = Params::new(&smoothers, 960 * 8);
         da.process(&params, &inp, &mut out);
         assert!(
             out[0].voltage().as_slice().iter().all(|&v| v == 0.0),
