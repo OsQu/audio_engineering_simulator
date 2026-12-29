@@ -6,8 +6,8 @@
   // fixed supporting cast: synth source + DA + speaker, unwired) or falling back to the catalog index.
   // Audio resumes on the first interaction; the user patches source→DUT→monitor by hand.
   import { faceInstanceId } from "./view-resolution";
-  import { focusUi, hasFocusSurface } from "./device-ui";
-  import { isFocusable } from "./focus";
+  import { focusUi } from "./device-ui";
+  import { hasFocusSurface, isFocusable } from "./focus";
   import { wireKeyboardInput } from "./keyboard-input.svelte";
   import { PatchController } from "./patch-controller.svelte";
   import { resolveEffectivePlacement, type PlacementPreview } from "./effective-placement";

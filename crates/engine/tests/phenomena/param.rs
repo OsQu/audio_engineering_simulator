@@ -71,6 +71,32 @@ fn a_swept_gain_param_de_zippers_without_discontinuity() {
 }
 
 #[test]
+fn a_reset_param_starts_at_its_value() {
+    // 1 V DC → GainStage(gain 1.0), reset to gain 0.5 before the first block. Near-ideal faces, so
+    // the tap sits at 0.5·1 V = 0.5 V from sample 0; a glide from the default would start at 1 V.
+    let mut g = Graph::new();
+    let src = g.add(TestSource::new(Volts::new(1.0), Ohms::new(1.0)));
+    let amp = g.add(GainStage::new(
+        1.0,
+        Volts::new(100.0),
+        InputZ::new(Ohms::new(1e9)),
+        Ohms::new(1.0),
+    ));
+    g.connect_ideal(src, 0, amp, 0);
+    g.set_output(amp, 0);
+    let mut sched = compile(g, 64, rate(), 0).expect("valid param chain");
+    let gain = sched.param(amp, GainStage::GAIN).expect("gain param");
+    sched.reset_param(gain, 0.5);
+    sched.reset_param(gain, f32::NAN); // ignored
+
+    let mut out = VoltageBuffer::zeros(64, rate());
+    sched.process(&mut out);
+    for &v in out.as_slice() {
+        assert_relative_eq!(v, 0.5, max_relative = 1e-3);
+    }
+}
+
+#[test]
 fn powering_a_stage_off_gates_its_output_to_silence() {
     // 1 V DC → GainStage(gain 4) → tap: powered on, the tap sits at ≈ 4 V. Drive POWERED to 0
     // and, once the de-click glide settles, the output is gated to silence — a powered-off stage

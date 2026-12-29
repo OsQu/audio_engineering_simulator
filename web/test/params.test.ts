@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { type DeviceDescriptor, typeDescriber } from "../src/catalog";
 import type { ControlMessage } from "../src/engine";
-import { key, paramValue, pushParams, seedParamValues } from "../src/params";
+import { HeldMoves, key, paramValue, seedParamValues } from "../src/params";
 import type { Scene } from "../src/scene-store";
 
 // A device with two params: gain (id 0, default -6) and tone (id 1, default 0).
@@ -63,17 +63,55 @@ describe("paramValue", () => {
   });
 });
 
-describe("pushParams", () => {
-  it("emits exactly one param message per device param, using the current values", () => {
-    const sent: Array<{ device: string; paramId: number; value: number }> = [];
-    const sendFn = vi.fn((m: ControlMessage) => {
-      if (m.type === "param") sent.push({ device: m.device, paramId: m.paramId, value: m.value });
-    });
-    pushParams(sendFn, scene, typeDescriber(scene, CATALOG), { "amp1:0": 3, "amp1:1": 0 });
-    expect(sendFn).toHaveBeenCalledTimes(2); // two params, one message each
-    expect(sent).toEqual([
-      { device: "amp1", paramId: 0, value: 3 },
-      { device: "amp1", paramId: 1, value: 0 },
+describe("HeldMoves", () => {
+  // `amp1` holding a saved gain, as a fresh object the test may mutate.
+  const sceneWith = (typeId: string, gain: number): Scene => ({
+    ...scene,
+    patch: {
+      ...scene.patch,
+      devices: [{ id: "amp1", typeId, params: [{ id: 0, value: gain }] }],
+    },
+  });
+  const settled = (moves: HeldMoves, values: Record<string, number>): ControlMessage[] => {
+    const sent: ControlMessage[] = [];
+    moves.settle((m) => sent.push(m), values);
+    return sent;
+  };
+
+  it("carries the latest move onto a scene that replaced the edited one", () => {
+    const moves = new HeldMoves();
+    moves.record(sceneWith("amp", 3), "amp1", 0, 5);
+    moves.record(sceneWith("amp", 3), "amp1", 0, 9);
+    const next = sceneWith("amp", 1);
+    moves.applyTo(next);
+
+    const values = seedParamValues(next, typeDescriber(next, CATALOG));
+    expect(values["amp1:0"]).toBe(9);
+    expect(settled(moves, values)).toEqual([
+      { type: "param", device: "amp1", paramId: 0, value: 9 },
     ]);
+    expect(settled(moves, values)).toEqual([]); // settled once
+  });
+
+  it("keeps a move off a different device that took the same id, and restores its value", () => {
+    const moves = new HeldMoves();
+    moves.record(sceneWith("synth", 3), "amp1", 0, 9);
+    const next = sceneWith("amp", 1);
+    moves.applyTo(next);
+
+    const values = seedParamValues(next, typeDescriber(next, CATALOG));
+    expect(values["amp1:0"]).toBe(1);
+    expect(settled(moves, values)).toEqual([
+      { type: "param", device: "amp1", paramId: 0, value: 1 },
+    ]);
+  });
+
+  it("drops a move on a device the edit removed", () => {
+    const moves = new HeldMoves();
+    moves.record(sceneWith("amp", 3), "amp1", 0, 9);
+    const next: Scene = { ...scene, patch: { ...scene.patch, devices: [] } };
+    moves.applyTo(next);
+    expect(next.patch.devices).toEqual([]);
+    expect(settled(moves, {})).toEqual([]);
   });
 });

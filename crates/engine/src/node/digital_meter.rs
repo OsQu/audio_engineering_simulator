@@ -1,6 +1,7 @@
 //! A digital level meter — the dBFS counterpart to the analog [`VuMeter`](super::VuMeter).
 
 use super::Node;
+use crate::dsp::flush_denormal;
 use crate::level::sample_to_dbfs;
 use crate::param::Params;
 use crate::port::{AudioFormat, DigitalFace, InputPort, OutputPort};
@@ -13,9 +14,10 @@ use crate::signal::{BitDepth, Lane, SampleRate};
 /// and a `DigitalMeter` after it makes gain-staging *across the converter* visible: the same signal
 /// read as dBu on the analog side and dBFS on the digital side.
 ///
-/// All readouts are measured **per block** (the block is the integration window, ~21 ms at
-/// 48 kHz / 1024 analog samples): the peak is the block's largest `|sample|`, the RMS its
-/// root-mean-square. Full scale (±1.0) is 0 dBFS, so a signal that reaches ±1.0 reads **0 dBFS
+/// The peak is the largest `|sample|` of the block just processed. The RMS integrates the squared
+/// samples over a fixed time (a 65 ms one-pole, the analog VU's ballistics) that carries across
+/// blocks: a block is only a few milliseconds, a fraction of a bass cycle, so its own RMS would swing
+/// with the waveform. Full scale (±1.0) is 0 dBFS, so a signal that reaches ±1.0 reads **0 dBFS
 /// peak** — the honest hard-clip indicator (a converter can't represent more). Passthrough is exact
 /// (a sample copy), so the meter is transparent.
 ///
@@ -26,8 +28,10 @@ use crate::signal::{BitDepth, Lane, SampleRate};
 pub struct DigitalMeter {
     /// Per-lane block peak `|sample|` (linear, ±1.0 = full scale), from the block just processed.
     peak: Vec<f32>,
-    /// Per-lane block RMS `sample` (linear), from the block just processed.
-    rms: Vec<f32>,
+    /// Per-lane running mean of `sample²`. Persists across blocks: it is the RMS window.
+    mean_square: Vec<f64>,
+    /// One-pole coefficient `1 − e^(−1/(τ·fs))` of the RMS window, at the stream's sample rate.
+    rms_coeff: f64,
     readouts: Vec<ReadoutDecl>,
     inputs: [InputPort; 1],
     outputs: [OutputPort; 1],
@@ -38,12 +42,15 @@ impl DigitalMeter {
     /// `k`'s id comes from [`peak_dbfs`](Self::peak_dbfs). Read back with
     /// `(node, DigitalMeter::PEAK_DBFS)`.
     pub const PEAK_DBFS: ReadoutId = ReadoutId(0);
-    /// **Lane 0's** block **RMS** level, in dBFS — lane `k`'s id comes from
+    /// **Lane 0's** **RMS** level, in dBFS — lane `k`'s id comes from
     /// [`rms_dbfs`](Self::rms_dbfs). Sits ~3 dB below the peak for a sine (the crest factor).
     pub const RMS_DBFS: ReadoutId = ReadoutId(1);
 
     /// Reading floor so digital silence (−∞ dBFS) reports a finite, off-scale value.
     const READING_FLOOR_DB: f32 = -120.0;
+    /// RMS integration time constant: the analog [`VuMeter`](super::VuMeter)'s, so the two meters
+    /// settle together (~300 ms to 99 %).
+    const RMS_TIME_CONSTANT_MS: f64 = 65.0;
 
     /// The [`ReadoutId`] of lane `lane`'s block-**peak** reading: `2·lane` (each lane declares a
     /// (Peak, RMS) pair, in lane order). Lane 0's is [`PEAK_DBFS`](Self::PEAK_DBFS).
@@ -52,7 +59,7 @@ impl DigitalMeter {
         ReadoutId((2 * lane) as u32)
     }
 
-    /// The [`ReadoutId`] of lane `lane`'s block-**RMS** reading: `2·lane + 1`. Lane 0's is
+    /// The [`ReadoutId`] of lane `lane`'s **RMS** reading: `2·lane + 1`. Lane 0's is
     /// [`RMS_DBFS`](Self::RMS_DBFS).
     #[must_use]
     pub fn rms_dbfs(lane: usize) -> ReadoutId {
@@ -70,7 +77,8 @@ impl DigitalMeter {
         let face = DigitalFace::new(AudioFormat::new(rate, bits, channels));
         Self {
             peak: vec![0.0; usize::from(channels)],
-            rms: vec![0.0; usize::from(channels)],
+            mean_square: vec![0.0; usize::from(channels)],
+            rms_coeff: 1.0 - (-1.0 / (Self::RMS_TIME_CONSTANT_MS * 1e-3 * rate.as_hz())).exp(),
             readouts: (0..usize::from(channels))
                 .flat_map(|i| {
                     [
@@ -116,28 +124,26 @@ impl Node for DigitalMeter {
             let src = inp.sample().as_slice();
             let out = out.sample_mut().as_mut_slice();
             let mut peak = 0.0_f32;
-            let mut sum_sq = 0.0_f64; // f64 accumulator (the summing-precision rule)
+            let mut mean_square = self.mean_square[k];
             for (o, &s) in out.iter_mut().zip(src) {
                 *o = s; // exact passthrough
                 let mag = s.abs();
                 if mag > peak {
                     peak = mag;
                 }
-                sum_sq += f64::from(s) * f64::from(s);
+                let square = f64::from(s) * f64::from(s);
+                mean_square = flush_denormal(mean_square + self.rms_coeff * (square - mean_square));
             }
             self.peak[k] = peak;
-            self.rms[k] = if src.is_empty() {
-                0.0
-            } else {
-                (sum_sq / src.len() as f64).sqrt() as f32
-            };
+            self.mean_square[k] = mean_square;
         }
     }
 
     fn read_readouts(&self, out: &mut [f32]) {
         for lane in 0..self.peak.len() {
             out[Self::peak_dbfs(lane).0 as usize] = Self::floored_dbfs(self.peak[lane]);
-            out[Self::rms_dbfs(lane).0 as usize] = Self::floored_dbfs(self.rms[lane]);
+            let rms = self.mean_square[lane].sqrt() as f32;
+            out[Self::rms_dbfs(lane).0 as usize] = Self::floored_dbfs(rms);
         }
     }
 }
@@ -223,10 +229,10 @@ mod tests {
     fn reads_dbfs_for_a_half_scale_sine() {
         // Hand calc: a 0.5-full-scale sine has peak 0.5 ⇒ 20·log10(0.5) = −6.02 dBFS, and RMS
         // 0.5/√2 = 0.35355 ⇒ 20·log10(0.35355) = −9.03 dBFS (3.01 dB below peak, the crest factor).
-        // 100 Hz over 20 whole cycles (9600 samples at 48 kHz) so the RMS is exact and a sample
-        // lands essentially on the peak.
+        // One second of 100 Hz is 15 RMS time constants, so the window has filled, and a sample lands
+        // essentially on the peak.
         let mut m = DigitalMeter::new(fs(), bits(), 1);
-        let r = run(&mut m, vec![digital_sine(100.0, 0.5, 9_600)]);
+        let r = run(&mut m, vec![digital_sine(100.0, 0.5, 48_000)]);
         assert_relative_eq!(r[0], -6.0206, epsilon = 0.05); // peak dBFS
         assert_relative_eq!(r[1], -9.031, epsilon = 0.05); // rms dBFS
     }
@@ -255,7 +261,7 @@ mod tests {
         //   lane 0: amp 1.0  ⇒ peak  0       dBFS, RMS  −3.0103 dBFS
         //   lane 1: amp 0.5  ⇒ peak −6.0206  dBFS, RMS  −9.0309 dBFS
         //   lane 2: amp 0.25 ⇒ peak −12.0412 dBFS, RMS −15.0515 dBFS
-        // 100 Hz over 20 whole cycles (9600 samples at 48 kHz): the RMS is exact and sample 120
+        // One second of 100 Hz is 15 RMS time constants, so the window has filled, and sample 120
         // lands exactly on the quarter-cycle peak.
         let mut m = DigitalMeter::new(fs(), bits(), 3);
         assert_eq!(m.inputs()[0].lane_count(), 3);
@@ -265,9 +271,9 @@ mod tests {
         let r = run(
             &mut m,
             vec![
-                digital_sine(100.0, 1.0, 9_600),
-                digital_sine(100.0, 0.5, 9_600),
-                digital_sine(100.0, 0.25, 9_600),
+                digital_sine(100.0, 1.0, 48_000),
+                digital_sine(100.0, 0.5, 48_000),
+                digital_sine(100.0, 0.25, 48_000),
             ],
         );
         assert_relative_eq!(r[0], 0.0, epsilon = 0.05); // lane 0 peak
@@ -276,5 +282,23 @@ mod tests {
         assert_relative_eq!(r[3], -9.0309, epsilon = 0.05); // lane 1 RMS
         assert_relative_eq!(r[4], -12.0412, epsilon = 0.05); // lane 2 peak
         assert_relative_eq!(r[5], -15.0515, epsilon = 0.05); // lane 2 RMS
+    }
+
+    #[test]
+    fn a_steady_bass_tone_reads_a_steady_rms_across_short_blocks() {
+        // A full-scale 50 Hz sine is 1/√2 RMS = −3.01 dBFS. Its square is 0.5·(1 − cos(2π·100·t)), so
+        // a one-pole with τ = 65 ms leaves a 100 Hz ripple of 1/√(1 + (2π·100·0.065)²) = 2.45 % of
+        // the mean: 10·log10(1.0245) = ±0.11 dB. The blocks are 128 samples (2.67 ms, an eighth of a
+        // cycle), so a reading that covered only its own block would swing by many dB instead.
+        let mut m = DigitalMeter::new(fs(), bits(), 1);
+        let tone = digital_sine(50.0, 1.0, 96_000);
+        let readings: Vec<f32> = tone
+            .chunks(128)
+            .map(|block| run(&mut m, vec![block.to_vec()])[1])
+            .collect();
+        // Skip the first second: 15 time constants, so the window has filled.
+        for &rms in &readings[375..] {
+            assert_relative_eq!(rms, -3.0103, epsilon = 0.12);
+        }
     }
 }

@@ -393,6 +393,15 @@ impl Schedule {
         }
     }
 
+    /// Put a parameter **at** `value` (clamped to its declared range) with no glide, for the value a
+    /// scene starts from. A live change goes through a [`ParamQueue`] instead, which de-zippers it.
+    /// A non-finite value or a foreign handle is ignored. Off the hot path.
+    pub fn reset_param(&mut self, handle: ParamHandle, value: f32) {
+        if let Some(smoother) = self.param_store.get_mut(handle.0) {
+            smoother.reset(value);
+        }
+    }
+
     /// Resolve a node's declared [`readout`](crate::Node::readouts) to a handle the host can poll
     /// (see [`ReadoutHandle`]). Returns `None` if the node or readout id is out of range. Off the hot
     /// path — the mirror of [`param`](Self::param) for the node→host lane.

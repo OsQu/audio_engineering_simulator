@@ -15,12 +15,13 @@ use crate::signal::{AnalogRate, Lane, Pascals};
 /// phantom, gain staging, the pad — follows. Kept generic on purpose: the catalog dresses one
 /// instance up as "vox", but a future drum/amp/guitar reuses the same node.
 ///
-/// - **Loudness** is the [`LEVEL`](Self::LEVEL) control param: the sine's **peak pressure amplitude
-///   in pascals** (linear, de-zippered like a volume fader). Loudness is quoted in **dB SPL** at the
+/// - **Loudness** is the [`LEVEL`](Self::LEVEL) control param: the sine's **RMS pressure in
+///   pascals** (linear, de-zippered like a volume fader). Loudness is quoted in **dB SPL** at the
 ///   UI (a whisper ~30 dB, a cranked amp ~120 dB); that log knob maps to this linear param exactly
 ///   as a gain fader's dB maps to [`GainStage`](super::GainStage)'s linear gain — the engine stores
 ///   the physical quantity, the knob is presentation. The calibration anchor is **1 Pa = 94 dB SPL**
-///   (see [`spl_to_pascals`](crate::spl_to_pascals)).
+///   (see [`spl_to_pascals`](crate::spl_to_pascals)). SPL is an RMS measure, so the emitted sine
+///   peaks √2 above the knob's pressure (94 dB SPL is 1 Pa RMS, 1.41 Pa peak).
 /// - **Pitch** is the [`FREQ`](Self::FREQ) control param (Hz), smoothed so a change glides.
 ///
 /// An `f64` phase accumulator stepped at the analog rate makes it reproducible with no ambient
@@ -33,7 +34,7 @@ pub struct SoundSource {
     rate_hz: f64,
     /// Oscillator phase in `[0, 1)`. Free-runs across blocks.
     phase: f64,
-    /// The [`LEVEL`](Self::LEVEL) default (peak pressure amplitude, pascals) — the constructed level
+    /// The [`LEVEL`](Self::LEVEL) default (RMS pressure, pascals) — the constructed level
     /// and the fallback when run outside a schedule.
     default_level: f32,
     /// The declared control params: [`LEVEL`](Self::LEVEL), [`FREQ`](Self::FREQ).
@@ -42,7 +43,7 @@ pub struct SoundSource {
 }
 
 impl SoundSource {
-    /// Loudness: the sine's peak pressure amplitude (pascals) — a smoothed level knob. Uncontrolled,
+    /// Loudness: the sine's RMS pressure (pascals) — a smoothed level knob. Uncontrolled,
     /// it holds the constructed level.
     pub const LEVEL: ParamId = ParamId(0);
     /// Pitch: the sine's frequency (Hz) — smoothed. Defaults to
@@ -60,9 +61,9 @@ impl SoundSource {
     /// De-zipper glide for the loudness / pitch knobs — short enough to feel instant.
     const SMOOTH_MS: f32 = 5.0;
 
-    /// A source radiating a sine of peak pressure `level` at [`FREQ_DEFAULT_HZ`](Self::FREQ_DEFAULT_HZ).
+    /// A source radiating a sine of RMS pressure `level` at [`FREQ_DEFAULT_HZ`](Self::FREQ_DEFAULT_HZ).
     ///
-    /// `level` is a linear peak pressure — build it from a dB SPL loudness with
+    /// `level` is a linear RMS pressure — build it from a dB SPL loudness with
     /// [`spl_to_pascals`](crate::spl_to_pascals) (e.g. `spl_to_pascals(94.0)` ≈ 1 Pa).
     #[must_use]
     pub fn new(level: Pascals) -> Self {
@@ -113,8 +114,8 @@ impl Node for SoundSource {
 
     fn process(&mut self, params: &Params, _inputs: &[Lane], outputs: &mut [Lane]) {
         // `inv_rate` is 0 when unprepared, freezing the phase (source silent) — the only "off"
-        // state this node has. The peak-pressure amplitude is a linear param, multiplied straight
-        // in (the dB-SPL knob mapping lives at the UI), so the hot loop is one sine per sample.
+        // state this node has. The level is a linear RMS pressure, scaled by a sine's
+        // crest factor √2 to its amplitude (the dB-SPL knob mapping lives at the UI), so the hot loop is one sine per sample.
         let inv_rate = if self.rate_hz > 0.0 {
             1.0 / self.rate_hz
         } else {
@@ -124,7 +125,9 @@ impl Node for SoundSource {
         for (i, o) in out.iter_mut().enumerate() {
             let level = params.value_at_or(Self::LEVEL, i, self.default_level);
             let freq = params.value_at_or(Self::FREQ, i, Self::FREQ_DEFAULT_HZ);
-            *o = level * (std::f64::consts::TAU * self.phase).sin() as f32;
+            *o = std::f32::consts::SQRT_2
+                * level
+                * (std::f64::consts::TAU * self.phase).sin() as f32;
             // Free-run the phase, wrapping in [0, 1) like `SynthVoice`/the mics.
             self.phase += f64::from(freq) * inv_rate;
             if self.phase >= 1.0 {
@@ -141,6 +144,7 @@ mod tests {
     use crate::level::{pascals_to_spl, spl_to_pascals};
     use crate::schedule::compile;
     use crate::signal::PressureBuffer;
+    use crate::test_util::rms;
     use approx::assert_relative_eq;
 
     const RATE_HZ: f64 = 384_000.0;
@@ -180,24 +184,23 @@ mod tests {
     }
 
     #[test]
-    fn emits_a_sine_whose_peak_is_the_spl_loudness() {
-        // 94 dB SPL ⇒ 1 Pa (the calibration anchor): the sine's peak pressure ≈ 1 Pa. Read the
-        // peak back as SPL and confirm it lands at 94 dB. A long-enough block spans many periods of
-        // 220 Hz at 384 kHz (period ≈ 1745 samples) so the peak nears the true amplitude.
-        let buf = run_source(spl_to_pascals(94.0), 8192);
-        assert_relative_eq!(peak(&buf), 1.0024, epsilon = 1e-2); // spl_to_pascals(94) = 1.0024 Pa
-        assert_relative_eq!(
-            pascals_to_spl(Pascals::new(peak(&buf))),
-            94.0,
-            epsilon = 0.1
-        );
+    fn emits_a_sine_whose_rms_is_the_spl_loudness() {
+        // SPL is an RMS measure: 94 dB SPL = 20e-6·10^(94/20) = 1.00237 Pa RMS, so the sine peaks at
+        // 1.00237·√2 = 1.41757 Pa. One second is 220 whole cycles, so the RMS is exact.
+        let buf = run_source(spl_to_pascals(94.0), 384_000);
+        let rms = rms(buf.as_slice());
+        assert_relative_eq!(rms, 1.002_37, epsilon = 1e-4);
+        assert_relative_eq!(pascals_to_spl(Pascals::new(rms)), 94.0, epsilon = 1e-3);
+        assert_relative_eq!(peak(&buf), 1.417_57, epsilon = 1e-4);
     }
 
     #[test]
-    fn a_cranked_amp_is_20_pascals() {
-        // 120 dB SPL ⇒ 20 Pa exactly — the loud end of the micing range.
-        let buf = run_source(spl_to_pascals(120.0), 8192);
-        assert_relative_eq!(peak(&buf), 20.0, epsilon = 0.1);
+    fn a_cranked_amp_is_20_pascals_rms() {
+        // 120 dB SPL = 20e-6·10^6 = 20 Pa RMS, the loud end of the micing range: 20·√2 = 28.284 Pa
+        // peak.
+        let buf = run_source(spl_to_pascals(120.0), 384_000);
+        assert_relative_eq!(rms(buf.as_slice()), 20.0, epsilon = 1e-3);
+        assert_relative_eq!(peak(&buf), 28.284, epsilon = 1e-2);
     }
 
     #[test]

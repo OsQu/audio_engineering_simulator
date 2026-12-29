@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceDescriptor, PortDescriptor } from "../src/catalog";
-import { isFocusable } from "../src/focus";
+import { DEDICATED_FOCUS_TYPES, focusSurfaceOf, hasFocusSurface, isFocusable } from "../src/focus";
 
 const eventsIn: PortDescriptor = {
   id: 0,
@@ -45,14 +45,28 @@ describe("isFocusable", () => {
     expect(isFocusable(device("some_new_synth", [eventsIn]))).toBe(true);
   });
 
-  it("is true for a type with a dedicated focus surface (channel_strip → console)", () => {
-    expect(isFocusable(device("channel_strip", [analogIn]))).toBe(true);
-    expect(isFocusable(device("electric_guitar", [analogIn]))).toBe(true);
-    expect(isFocusable(device("acoustic_guitar", [analogIn]))).toBe(true);
+  it("is true for every type with a dedicated focus surface, events input or not", () => {
+    for (const typeId of DEDICATED_FOCUS_TYPES) {
+      expect(isFocusable(device(typeId, [analogIn])), typeId).toBe(true);
+    }
   });
 
   it("is false for a device with no deep-control surface", () => {
     expect(isFocusable(device("speaker", [analogIn]))).toBe(false);
     expect(isFocusable(device("ad_converter", [analogIn]))).toBe(false);
+  });
+});
+
+describe("focusSurfaceOf", () => {
+  it("names a listed type's surface, shared by both guitars", () => {
+    expect(focusSurfaceOf("channel_strip")).toBe("console");
+    expect(focusSurfaceOf("electric_guitar")).toBe("guitar");
+    expect(focusSurfaceOf("acoustic_guitar")).toBe("guitar");
+  });
+
+  it("is undefined for a type that reuses its faceplate, including Object's own property names", () => {
+    expect(focusSurfaceOf("synth_voice")).toBeUndefined();
+    expect(hasFocusSurface("synth_voice")).toBe(false);
+    expect(hasFocusSurface("toString")).toBe(false);
   });
 });

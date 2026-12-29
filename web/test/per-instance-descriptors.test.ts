@@ -1,6 +1,6 @@
 // The scene-walking helpers resolve each device through a per-instance `Describe`, not the type catalog:
 // a config-driven computer (sized by `usb_sends` / `track_count`) has more params and wider ports than
-// its type's default face, and those extras must be seeded, pushed, watchable and patchable.
+// its type's default face, and those extras must be seeded, watchable and patchable.
 
 import { describe, expect, it } from "vitest";
 import { watchables } from "../src/bench-watch";
@@ -11,8 +11,7 @@ import {
   type PortDescriptor,
   typeDescriber,
 } from "../src/catalog";
-import type { ControlMessage } from "../src/engine";
-import { pushParams, seedParamValues } from "../src/params";
+import { seedParamValues } from "../src/params";
 import { endpointFromJackKey } from "../src/patching";
 import { connectionConnectors } from "../src/scene-ops";
 import type { Scene } from "../src/scene-store";
@@ -108,22 +107,6 @@ describe("per-instance descriptors for a configured computer", () => {
     expect(values["pc:30"]).toBe(0); // defaulted
     // The type face alone would seed only 2 crosspoints and drop the saved one.
     expect(Object.keys(seedParamValues(s, typeDescriber(s, [TYPE_FACE])))).toHaveLength(2);
-  });
-
-  it("pushes every crosspoint of the configured face to the engine", () => {
-    const s = scene();
-    const describeFn = perInstance(s);
-    const sent: number[] = [];
-    pushParams(
-      (m: ControlMessage) => {
-        if (m.type === "param") sent.push(m.paramId);
-      },
-      s,
-      describeFn,
-      seedParamValues(s, describeFn),
-    );
-    expect(sent).toHaveLength(32);
-    expect(sent).toContain(31);
   });
 
   it("lists the configured face's params as watchables (debug pins resolve)", () => {

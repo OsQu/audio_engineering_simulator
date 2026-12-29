@@ -6,8 +6,8 @@
 
   import type { DeviceDescriptor, PortKind } from "./catalog";
   import { descriptorFor, isPlayable } from "./catalog";
-  import { deviceUi, focusUi, hasFocusSurface } from "./device-ui";
-  import { isFocusable } from "./focus";
+  import { deviceUi, focusUi } from "./device-ui";
+  import { hasFocusSurface, isFocusable } from "./focus";
   import { skinFor } from "./skin";
   import { fmtReading } from "./widgets/format";
   import { wireKeyboardInput } from "./keyboard-input.svelte";

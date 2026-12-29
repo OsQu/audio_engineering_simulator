@@ -187,8 +187,8 @@ mod tests {
     fn end_to_end_source_over_air_to_mic_recovers_pressure_times_sensitivity() {
         // End to end: a SoundSource radiates over an ideal acoustic edge into a dynamic mic,
         // whose balanced output a receiver differences back to single-ended. The recovered audio is
-        // `pressure · sensitivity`: a 94 dB SPL (peak 1.00237 Pa) source into a 2 mV/Pa mic ⇒ a
-        // 2.0047 mV peak (the mic→receiver edge is ≈unity: 1e9/(200 + 1e9) ≈ 1).
+        // `pressure · sensitivity`: a 94 dB SPL (1.00237 Pa RMS, so 1.41757 Pa peak) source into a
+        // 2 mV/Pa mic ⇒ a 2.8351 mV peak (the mic→receiver edge is ≈unity: 1e9/(200 + 1e9) ≈ 1).
         fn recovered_peak(spl_db: f32, sensitivity: f32) -> f32 {
             let mut g = Graph::new();
             let src = g.add(SoundSource::new(spl_to_pascals(spl_db)));
@@ -203,9 +203,10 @@ mod tests {
             sched.process(&mut out);
             out.as_slice().iter().fold(0.0_f32, |m, &v| m.max(v.abs()))
         }
-        // 94 dB SPL = 1.00237 Pa · 0.002 V/Pa = 2.00474 mV.
-        assert_relative_eq!(recovered_peak(94.0, 0.002), 0.002_004_74, epsilon = 5e-6);
-        // A cranked 120 dB SPL source = 20 Pa · 0.002 = 40 mV — 20× hotter, as the linear scale says.
-        assert_relative_eq!(recovered_peak(120.0, 0.002), 0.040, epsilon = 1e-4);
+        // 94 dB SPL = 1.00237 Pa · √2 · 0.002 V/Pa = 2.83513 mV.
+        assert_relative_eq!(recovered_peak(94.0, 0.002), 0.002_835_13, epsilon = 5e-6);
+        // A cranked 120 dB SPL source = 20 Pa · √2 · 0.002 = 56.57 mV — 20× hotter, as the linear
+        // scale says.
+        assert_relative_eq!(recovered_peak(120.0, 0.002), 0.056_57, epsilon = 1e-4);
     }
 }
