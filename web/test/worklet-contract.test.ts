@@ -385,7 +385,7 @@ describe("page → worklet", () => {
   it.each(Object.values(CONTROL).flat())("$message.type → $call.0", async ({
     message,
     call,
-    then = [],
+    followedBy = [],
   }) => {
     const { send } = await start();
     FakeSceneEngine.calls = [];
