@@ -12,8 +12,9 @@ use crate::rng::Rng;
 use crate::signal::{AnalogRate, Lane, SampleRate, Volts};
 
 /// A preamp stage with a **balanced front-end**:
-/// `out = shelf(clamp(((V+ − V−) · pad) · gain, ±rail)) · powered`, where `shelf` is the
-/// smoothly-engaged AIR high-shelf.
+/// `out = clamp(shelf(clamp(((V+ − V−) · pad) · gain, ±rail)), ±rail) · powered`, where `shelf` is
+/// the smoothly-engaged AIR high-shelf. The gain amp and the AIR stage run from the same supply, so
+/// each clips at the rail.
 ///
 /// Modeled on [`GainStage`](super::GainStage) (a buffered active stage — real `InputZ` in, `OutputZ`
 /// out, a voltage gain and a supply rail the output clips against) plus the analog-filter machinery of
@@ -26,7 +27,8 @@ use crate::signal::{AnalogRate, Lane, SampleRate, Volts};
 /// - **AIR** ([`AIR`](Self::AIR)) — Focusrite's "Air" presence lift, modeled as an analog
 ///   **high-shelf** ([`Biquad::high_shelf`] fed the *analog* rate). The smoothed 0/1 param
 ///   **crossfades** the dry and shelved signals rather than switching filter coefficients, so the
-///   transition is glitch-free; the biquad runs every sample (state stays warm) regardless. Its
+///   transition is glitch-free; the biquad runs every sample (state stays warm) regardless. The
+///   boost spends headroom: highs that would pass the rail with AIR on clip there. Its
 ///   corner/gain (≈ +4 dB @ 10 kHz) are an **informed approximation** of the published Air curve.
 /// - **POWERED** ([`POWERED`](Self::POWERED)) — the output gate, decl-identical to
 ///   [`GainStage::POWERED`](super::GainStage::POWERED) so a device-level power group can drive both.
@@ -284,8 +286,8 @@ impl Node for MicPreamp {
         // Read gain/pad/air/power per sample so a control change de-zippers across the block; the
         // fallbacks (construction gain, pad/air off, powered on) apply only outside a schedule (unit
         // tests). Chain: difference (V+ − V−, FIRST — see the front-end doc: rejection must precede
-        // the clamp) → PAD (pre-gain) → gain → rail clip → AIR crossfade → power gate (last, like
-        // `GainStage`, so an off preamp passes nothing).
+        // the clamp) → PAD (pre-gain) → gain → rail clip → AIR crossfade → rail clip → power gate
+        // (last, like `GainStage`, so an off preamp passes nothing).
         let (fallback, rail, pad_factor, sigma) =
             (self.gain, self.rail, self.pad_factor, self.noise_sigma);
         // One balanced input port = two conductor lanes: [0] = V+, [1] = V−.
@@ -321,7 +323,10 @@ impl Node for MicPreamp {
                     let amped = ((padded + ein(&mut *noise)) * gain).clamp(-rail, rail);
                     // AIR: always step the shelf (state stays warm), crossfade dry → shelved.
                     let shelved = shelf.step(f64::from(amped)) as f32;
-                    *o = (amped + air * (shelved - amped)) * powered;
+                    // The AIR stage's boost can't swing past the supply either. Clip the mix, so
+                    // the bound also holds mid-crossfade.
+                    let mixed = amped + air * (shelved - amped);
+                    *o = mixed.clamp(-rail, rail) * powered;
                 }
             }
             None => {
@@ -590,6 +595,113 @@ mod tests {
                 .copy_from_slice(out[0].voltage().as_slice());
         });
         assert_relative_eq!(g, 1.0, epsilon = 1e-3);
+    }
+
+    /// The AIR switch's 5 ms glide in samples at the 384 kHz test rate.
+    const AIR_GLIDE_SAMPLES: usize = 1920;
+
+    /// Drive a grounded-cold input through `p` in one block.
+    fn drive(p: &mut MicPreamp, smoothers: &[Smoother], hot: &[f32]) -> Vec<f32> {
+        let inp = hot_and_grounded_cold(hot).map(Lane::Voltage);
+        let mut out = [Lane::Voltage(VoltageBuffer::zeros(hot.len(), rate()))];
+        p.process(&Params::new(smoothers, hot.len()), &inp, &mut out);
+        out[0].voltage().as_slice().to_vec()
+    }
+
+    /// `n` samples of a 15 kHz sine of the given peak, starting at sample `start`.
+    fn tone_15k(peak: f32, start: usize, n: usize) -> Vec<f32> {
+        let w = std::f64::consts::TAU * 15_000.0 / rate().as_hz();
+        (start..start + n)
+            .map(|i| peak * (w * i as f64).sin() as f32)
+            .collect()
+    }
+
+    fn peak(xs: &[f32]) -> f32 {
+        xs.iter().fold(0.0, |m, x| m.max(x.abs()))
+    }
+
+    #[test]
+    fn air_boost_clips_at_the_rail() {
+        // AIR's gain at 15 kHz, from the analog high-shelf with s = j·(15 k / 10 k) = 1.5j,
+        // A = 10^(4/40) = 1.2589 and √A/Q = 1.1220/0.707 = 1.5870:
+        //   |H| = A · |1 − A·1.5² + j·1.5870·1.5| / |A − 1.5² + j·1.5870·1.5|
+        //       = 1.2589 · |−1.8326 + 2.3805j| / |−0.9911 + 2.3805j|
+        //       = 1.2589 · 3.0042 / 2.5786 = 1.467
+        // Through gain 4 under a ±10 V rail:
+        //   1.50 V in → 6 V amped → 6 · 1.467 = 8.80 V: under the rail, the full boost survives.
+        //   2.25 V in → 9 V amped → 9 · 1.467 = 13.2 V wanted: the supply stops it at 10 V.
+        let settled_peak = |input_peak: f32| {
+            let mut p = preamp(4.0, 10.0);
+            p.prepare(rate());
+            let out = drive(
+                &mut p,
+                &params(4.0, 1.0, 0.0, 1.0),
+                &tone_15k(input_peak, 0, 8192),
+            );
+            peak(&out[4096..])
+        };
+        assert_relative_eq!(settled_peak(1.5), 8.80, epsilon = 0.03);
+        assert_relative_eq!(settled_peak(2.25), 10.0);
+    }
+
+    #[test]
+    fn output_stays_within_the_rail_at_every_setting() {
+        // A ±10 V rail bounds every sample, at each gain × PAD × AIR (off, on, gliding either way).
+        // The square wave is the shelf's worst case: its edges overshoot by the full +4 dB.
+        let rail = 10.0;
+        let n = 2 * AIR_GLIDE_SAMPLES;
+        let square: Vec<f32> = (0..n)
+            .map(|i| if (i / 64) % 2 == 0 { 4.0 } else { -4.0 })
+            .collect();
+        for input in [tone_15k(4.0, 0, n), square] {
+            for gain in [MicPreamp::MIN_GAIN, 10.0, MicPreamp::MAX_GAIN] {
+                for pad in [0.0, 1.0] {
+                    for (from, to) in [(0.0, 0.0), (1.0, 1.0), (0.0, 1.0), (1.0, 0.0)] {
+                        let mut p = preamp(gain, rail);
+                        p.prepare(rate());
+                        let mut sm = params(gain, 1.0, pad, from);
+                        sm[3] = Smoother::new(from, 0.0, 1.0, AIR_GLIDE_SAMPLES as f64);
+                        sm[3].set_target(to);
+                        let got = peak(&drive(&mut p, &sm, &input));
+                        assert!(
+                            got <= rail,
+                            "{got} V at gain {gain}, pad {pad}, air {from} → {to}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn switching_air_into_the_rail_does_not_click() {
+        // 9 V at 15 kHz (0.2454 rad/sample) becomes 13.2 V with AIR on. The steepest honest step is
+        // that tone's own slope, 13.2 · 0.2454 = 3.24 V/sample; the 5 ms glide adds at most
+        // |shelved − amped| / 1920 < 0.01 V. An instant switch would jump by up to about 6 V.
+        // Start the switch at each phase of the 25.6-sample cycle.
+        for phase in 0..26 {
+            let warm = 2048 + phase;
+            for (from, to) in [(0.0, 1.0), (1.0, 0.0)] {
+                let mut p = preamp(4.0, 10.0);
+                p.prepare(rate());
+                let mut sm = params(4.0, 1.0, 0.0, from);
+                sm[3] = Smoother::new(from, 0.0, 1.0, AIR_GLIDE_SAMPLES as f64);
+                let mut out = drive(&mut p, &sm, &tone_15k(2.25, 0, warm));
+                sm[3].set_target(to);
+                out.extend(drive(
+                    &mut p,
+                    &sm,
+                    &tone_15k(2.25, warm, 2 * AIR_GLIDE_SAMPLES),
+                ));
+                let steepest = out[1024..]
+                    .windows(2)
+                    .fold(0.0_f32, |m, w| m.max((w[1] - w[0]).abs()));
+                assert!(
+                    steepest < 3.26,
+                    "{steepest} V step, air {from} → {to}, phase {phase}"
+                );
+            }
+        }
     }
 
     #[test]

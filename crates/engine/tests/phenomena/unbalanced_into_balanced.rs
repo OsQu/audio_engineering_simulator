@@ -1,15 +1,17 @@
 //! The **grounding edge**: a 1-conductor (unbalanced) output into a 2-conductor (balanced) input —
 //! the honest model of a TS plug seated in a combo/TRS jack, whose sleeve shorts the cold pin to
 //! ground. The hot leg carries the ordinary divider transform (its gain is *exactly* the 1→1 case —
-//! the differential formula is unchanged), the cold leg is grounded 0 V, and coupled interference
-//! lands common-mode on both legs so it still cancels at the receiver difference. The reverse
-//! (2 conductors into 1) has no such physics and stays a mismatch. Tests are the oracle.
+//! the differential formula is unchanged) plus whatever the lead picks up; the cold leg is held at
+//! ground, so it carries no copy of that interference and the receiver difference has nothing to
+//! cancel it with. A balanced *input* alone does not reject hum — the line has to be balanced too.
+//! The reverse (2 conductors into 1) has no such physics and stays a mismatch. Tests are the oracle.
 
 use crate::support::{BalancedTestSource, rate, rms};
 use approx::assert_relative_eq;
+use core::f32::consts::FRAC_1_SQRT_2;
 use engine::{
-    BalancedReceiver, Cable, CompileError, Farads, GainStage, Graph, InputZ, NoiseDensity, Ohms,
-    TestSource, VoltageBuffer, Volts, compile, divider_gain,
+    BalancedDriver, BalancedReceiver, Cable, CompileError, Farads, GainStage, Graph, InputZ,
+    MicPreamp, NoiseDensity, Ohms, TestSource, VoltageBuffer, Volts, compile, divider_gain,
 };
 
 #[test]
@@ -62,49 +64,65 @@ fn balanced_receiver_recovers_the_full_signal() {
 }
 
 #[test]
-fn coupled_interference_cancels_at_the_receiver() {
+fn pickup_reaches_the_receiver_unrejected() {
     // A silent unbalanced source through a cable coupling 50 nV/√Hz of pickup, into the balanced
-    // receiver. The pickup lands *identically* on the hot and the grounded cold leg (the wire
-    // pair is physically adjacent → common-mode), so the receiver difference cancels it to
-    // bit-exact zero — even though the cold leg carries no signal. Contrast: the same cable into
-    // an unbalanced buffer passes the full floor, σ = 50e-9·√(384000/2) = 50e-9·√192000 = 21.9 µV.
-    fn pickup_cable() -> Cable {
-        Cable::new(Ohms::ZERO, Farads::ZERO).with_pickup(NoiseDensity::new(50e-9))
-    }
+    // receiver. Only the hot wire picks it up; the cold pin is shorted to ground. So the receiver
+    // difference is the full pickup floor:
+    //   V+ − V− = pickup − 0,  σ = 50e-9·√(384000/2) = 50e-9·√192000 = 21.909 µV.
     let len = 200_000;
-    let seed = 0xC0DE_C01D;
+    let mut g = Graph::new();
+    let src = g.add(TestSource::new(Volts::new(0.0), Ohms::new(1.0)));
+    let rcv = g.add(BalancedReceiver::new(Ohms::new(1e9), Ohms::new(150.0)));
+    let cable = Cable::new(Ohms::ZERO, Farads::ZERO).with_pickup(NoiseDensity::new(50e-9));
+    g.connect_cabled(src, 0, rcv, 0, cable);
+    g.set_output(rcv, 0);
+    let mut sched = compile(g, len, rate(), 0xC0DE_C01D).expect("grounding edge with pickup");
+    let mut out = VoltageBuffer::zeros(len, rate());
+    sched.process(&mut out);
+    assert_relative_eq!(rms(out.as_slice()), 21.909e-6, max_relative = 0.02);
+}
 
-    // Balanced grounding edge: the common-mode pickup cancels to bit-exact zero.
-    let mut gb = Graph::new();
-    let bs = gb.add(TestSource::new(Volts::new(0.0), Ohms::new(1.0)));
-    let brcv = gb.add(BalancedReceiver::new(Ohms::new(1e9), Ohms::new(150.0)));
-    gb.connect_cabled(bs, 0, brcv, 0, pickup_cable());
-    gb.set_output(brcv, 0);
-    let mut bsched = compile(gb, len, rate(), seed).expect("grounding edge with pickup");
-    let mut bout = VoltageBuffer::zeros(len, rate());
-    bsched.process(&mut bout);
-    assert!(
-        bout.as_slice().iter().all(|&v| v == 0.0),
-        "common-mode pickup on both legs must cancel to bit-exact zero, got rms {}",
-        rms(bout.as_slice())
-    );
-
-    // Unbalanced sibling: the pickup is genuinely present (σ ≈ 21.9 µV reaches the receiver).
-    let sigma = NoiseDensity::new(50e-9).per_sample_sigma(rate());
-    let mut gu = Graph::new();
-    let us = gu.add(TestSource::new(Volts::new(0.0), Ohms::new(1.0)));
-    let ubuf = gu.add(GainStage::new(
-        1.0,
+/// The RMS out of a ×10 [`MicPreamp`] fed by a silent source over a lead carrying 0.1 V of 60 Hz
+/// hum. `balanced_line` puts a [`BalancedDriver`] at the source end; otherwise the unbalanced
+/// source plugs straight into the preamp's balanced input.
+fn preamp_hum_rms(balanced_line: bool) -> f32 {
+    const LEN: usize = 64_000; // 10 whole cycles of 60 Hz at 384 kHz (6400 samples/cycle)
+    let cable = Cable::new(Ohms::ZERO, Farads::ZERO).with_hum(60.0, Volts::new(0.1));
+    let mut g = Graph::new();
+    let src = g.add(TestSource::new(Volts::new(0.0), Ohms::new(1.0)));
+    let pre = g.add(MicPreamp::new(
+        10.0,
         Volts::new(10.0),
-        InputZ::new(Ohms::new(1e9)),
-        Ohms::new(1.0),
+        InputZ::balanced(Ohms::new(1e9)),
+        Ohms::new(150.0),
     ));
-    gu.connect_cabled(us, 0, ubuf, 0, pickup_cable());
-    gu.set_output(ubuf, 0);
-    let mut usched = compile(gu, len, rate(), seed).expect("unbalanced pickup chain");
-    let mut uout = VoltageBuffer::zeros(len, rate());
-    usched.process(&mut uout);
-    assert_relative_eq!(rms(uout.as_slice()), sigma, max_relative = 0.02);
+    if balanced_line {
+        let drv = g.add(BalancedDriver::new(
+            InputZ::new(Ohms::new(1e9)),
+            Ohms::new(1.0),
+        ));
+        g.connect_ideal(src, 0, drv, 0);
+        g.connect_cabled(drv, 0, pre, 0, cable);
+    } else {
+        g.connect_cabled(src, 0, pre, 0, cable);
+    }
+    g.set_output(pre, 0);
+    let mut sched = compile(g, LEN, rate(), 9).expect("humming lead into a preamp");
+    let mut out = VoltageBuffer::zeros(LEN, rate());
+    sched.process(&mut out);
+    rms(out.as_slice())
+}
+
+#[test]
+fn a_preamp_amplifies_the_hum_of_an_unbalanced_lead() {
+    // Hot = 0.1 V peak of hum, cold = 0 V. The difference is the whole tone, amplified ×10:
+    //   0.1 V · 10 = 1 V peak (under the 10 V rail) → 1/√2 = 0.70711 V RMS.
+    assert_relative_eq!(preamp_hum_rms(false), FRAC_1_SQRT_2, max_relative = 1e-3);
+    // The same hum on a line that is balanced end to end is equal on both legs and cancels.
+    assert!(
+        preamp_hum_rms(true) == 0.0,
+        "a balanced line must reject common-mode hum to bit-exact zero"
+    );
 }
 
 #[test]
