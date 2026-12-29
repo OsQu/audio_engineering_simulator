@@ -23,14 +23,11 @@
     type ResolvedConnection,
     resolveConnections,
     resolveEndpoint,
-    resolveHeldCable,
   } from "./cable-resolution";
   import CablePass from "./widgets/CablePass.svelte";
   import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
   import { beginMove, type MoveDraggable } from "./device-drag";
-  import { pickSocketTarget, resolveSocketTargets, type SocketPick } from "./patch-targets";
-  import { beginPointerSession } from "./pointer-session";
-  import { pointerKind, readStageFrame, stageGestures } from "./stage-gestures";
+  import { readStageFrame, stageGestures } from "./stage-gestures";
   import Cable from "./widgets/Cable.svelte";
   import CableInspector from "./widgets/CableInspector.svelte";
   import DeviceChrome from "./widgets/DeviceChrome.svelte";
@@ -40,8 +37,9 @@
   import { isFocusable } from "./focus";
   import type { PatchController } from "./patch-controller.svelte";
   import { effectiveFacing } from "./projection";
-  import { connectionKind, connKey, toggleBenchFacing } from "./scene-ops";
+  import { connectionKind, toggleBenchFacing } from "./scene-ops";
   import type { SceneSession } from "./session.svelte";
+  import { StagePatching } from "./stage-patching.svelte";
   import { footprint, RACK_UNIT_MM } from "./spatial";
   import { ToolbarReveal } from "./toolbar-reveal.svelte";
   import type { SurfacePoint, WorldApi } from "./world-api";
@@ -95,12 +93,6 @@
     onRemove,
     onOpen,
   }: Props = $props();
-
-  // A selected cable → the shared inspector (change type / disconnect). Cleared when it's disconnected.
-  let selectedCableKey = $state<string | null>(null);
-  const selectedConn = $derived(
-    session.scene.patch.connections.find((c) => connKey(c) === selectedCableKey) ?? null,
-  );
 
   // The shared pan/zoom camera (same one the scene view uses): the surface is laid out at 1 px/mm, then
   // `transform: translate(pan) scale(zoom)`d. A 1U 19" device is 482.6 × 44.45 mm — at the 3× default
@@ -315,33 +307,14 @@
       (r): r is Extract<ResolvedConnection, { kind: "full" }> => r.kind === "full",
     ),
   );
-  // The held lead, re-resolved from its logical source each frame (follows drags and settled flips).
-  const heldCable = $derived(
-    patch.dragCable
-      ? resolveHeldCable(cableInput, {
-          source: patch.dragCable.source,
-          direction: patch.dragCable.source.direction,
-          pointer: patch.dragCable.free,
-        })
-      : null,
-  );
-  // Patchable socket targets — the same rules as the studio. The DUT's two simultaneous
-  // faces are two presented slots, so both contribute targets; a supporting device's hidden side doesn't.
-  const socketTargets = $derived(resolveSocketTargets(cableInput));
-  function benchPick(
-    client: { x: number; y: number },
-    pointerType: "mouse" | "pen" | "touch",
-  ): SocketPick {
-    const frame = worldApi.pickFrame();
-    if (!frame) return { kind: "none", reason: "outside" };
-    return pickSocketTarget(socketTargets, client, {
-      ...frame,
-      silhouettes: cableInput.silhouettes,
-      pointerType,
-    });
-  }
+  // Socket picking, the patch-side gesture owners, the held lead and the selected cable, as in the studio.
+  // The DUT's two simultaneous faces are two presented slots, so both contribute targets; a supporting
+  // device's hidden side doesn't.
   // svelte-ignore state_referenced_locally
-  patch.bindStage({ clientToSurface: (x, y) => worldApi.clientToSurface(x, y), pick: benchPick });
+  const patching = new StagePatching(session, patch, {
+    api: () => worldApi,
+    cableInput: () => cableInput,
+  });
 
   // A device group's move: screen delta ÷ zoom on the y-down bench, free placement (overlaps allowed).
   function moveParams(id: string): MoveDraggable {
@@ -357,34 +330,13 @@
       onCancel: () => onPreviewCancel?.(),
     };
   }
-  // The stage arbiter's owners: socket → patch, cable → select on a release without movement, device
-  // body → move, anything else → pan.
+  // The stage arbiter's owners: a device body moves, anything unclaimed pans.
   const benchGestures = {
-    pick: (e: PointerEvent): SocketPick =>
-      benchPick({ x: e.clientX, y: e.clientY }, pointerKind(e)),
-    socket: (
-      e: PointerEvent,
-      pick: Extract<SocketPick, { kind: "exact" | "near" }>,
-      root: HTMLElement,
-    ): void => patch.begin(e, pick, root),
-    cable: (e: PointerEvent, key: string, root: HTMLElement): void => {
-      beginPointerSession(root, e, {
-        release: (_ev, moved) => {
-          if (!moved) selectedCableKey = key;
-        },
-        cancel: () => {},
-      });
-    },
+    ...patching.gestures,
     device: (e: PointerEvent, id: string, root: HTMLElement): void =>
       beginMove(root, e, moveParams(id)),
     pan: (e: PointerEvent, root: HTMLElement): void => camera.beginPan(e, root),
   };
-  // Why the held cable can't connect where it is (hovering an illegal socket, or the last release on one).
-  const patchReason = $derived(
-    patch.dragCable?.verdict && !patch.dragCable.verdict.ok
-      ? patch.dragCable.verdict.reason
-      : (patch.dragCable?.rejection?.reason ?? null),
-  );
 
   // "Listening here": the monitored output. On a presented face it's a ring at the socket; on a hidden
   // face it's a labelled badge on the device — never a patch target either way.
@@ -448,7 +400,7 @@
           <Cable
             d={r.path.d}
             kind={connectionKind(session.descriptorOf, r.connection)}
-            selected={r.key === selectedCableKey}
+            selected={r.key === patching.selectedCable}
           />
           {#if pass.kind === "main"}
             <path
@@ -460,7 +412,7 @@
               data-cable={r.key}
               style:pointer-events={patch.dragCable ? "none" : "stroke"}
               onkeydown={(e: KeyboardEvent) => {
-                if (e.key === "Enter" || e.key === " ") selectedCableKey = r.key;
+                if (e.key === "Enter" || e.key === " ") patching.selectedCable = r.key;
               }}
             ></path>
           {/if}
@@ -501,24 +453,24 @@
           {/each}
         {/each}
         <!-- The held lead, in hand: above the panels, masked only by a hidden-face source. -->
-        {#if heldCable?.kind === "lead" && patch.dragCable}
-          {#each heldCable.passes as pass, i (i)}
+        {#if patching.held?.kind === "lead" && patch.dragCable}
+          {#each patching.held.passes as pass, i (i)}
             <CablePass {pass} prefix="bench-fg">
               <Cable
                 drag
-                d={heldCable.path.d}
+                d={patching.held.path.d}
                 legal={patch.dragCable.over && patch.dragCable.legal}
                 illegal={patch.dragCable.over && !patch.dragCable.legal}
               />
             </CablePass>
           {/each}
         {/if}
-        {#if patch.dragCable && patchReason}
+        {#if patch.dragCable && patch.refusal}
           <text
             class="patch-reason-label"
             data-patch-reason
             x={patch.dragCable.free.x + 6}
-            y={patch.dragCable.free.y - 6}>{patchReason}</text
+            y={patch.dragCable.free.y - 6}>{patch.refusal}</text
           >
         {/if}
         {#if listenBadge}
@@ -692,13 +644,13 @@
     </div>
   </div>
 
-  {#if selectedConn}
+  {#if patching.selectedConnection}
     <!-- The shared cable inspector (same as the scene view): change the selected lead's type / disconnect. -->
     <CableInspector
       {session}
       {patch}
-      conn={selectedConn}
-      onClose={() => (selectedCableKey = null)}
+      conn={patching.selectedConnection}
+      onClose={() => (patching.selectedCable = null)}
     />
   {/if}
 </div>

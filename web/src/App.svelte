@@ -35,11 +35,8 @@
     type CableResolutionInput,
     type ResolvedConnection,
     resolveConnections,
-    resolveHeldCable,
   } from "./cable-resolution";
-  import { pickSocketTarget, resolveSocketTargets, type SocketPick } from "./patch-targets";
-  import { beginPointerSession } from "./pointer-session";
-  import { pointerKind } from "./stage-gestures";
+  import { StagePatching } from "./stage-patching.svelte";
   import EditNotice from "./widgets/EditNotice.svelte";
   import CablePass from "./widgets/CablePass.svelte";
   import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
@@ -194,8 +191,6 @@
   );
 
   // --- Patch cables --------------------------------------------------------------------
-  // A stable key for a connection (its two endpoints), for the {#each} in the cable overlay.
-  const connKey = sceneOps.connKey;
   const deviceName = (id: string): string => session.descriptorOf(id)?.name ?? id;
 
   // The one cable-resolution input every cable-like presentation shares: preview-aware chassis
@@ -227,62 +222,12 @@
     ),
   );
 
-  // The held lead, re-resolved from its logical source (never a cached anchor).
-  const heldCable = $derived(
-    dragCable && cableInput
-      ? resolveHeldCable(cableInput, {
-          source: dragCable.source,
-          direction: dragCable.source.direction,
-          pointer: dragCable.free,
-        })
-      : null,
-  );
-  // Patchable socket targets: presented, current, exposed sockets of this view, derived from
-  // the same input as the cables — so hidden, mid-flip, occluded, off-view and top-view sockets never
-  // appear. One stage picker serves press, move and release.
-  const socketTargets = $derived(cableInput ? resolveSocketTargets(cableInput) : []);
-  function studioPick(
-    client: { x: number; y: number },
-    pointerType: "mouse" | "pen" | "touch",
-  ): SocketPick {
-    const frame = worldApi?.pickFrame();
-    if (!frame || !cableInput) return { kind: "none", reason: "outside" };
-    return pickSocketTarget(socketTargets, client, {
-      ...frame,
-      silhouettes: cableInput.silhouettes,
-      pointerType,
-    });
-  }
-  patch.bindStage({
-    clientToSurface: (x, y) => worldApi?.clientToSurface(x, y) ?? { x: 0, y: 0 },
-    pick: studioPick,
+  // Socket picking, the patch-side gesture owners, the held lead and the selected cable.
+  // svelte-ignore state_referenced_locally
+  const patching = new StagePatching(session, patch, {
+    api: () => worldApi,
+    cableInput: () => cableInput,
   });
-  // The studio's patch-side gesture owners for the stage arbiter: a socket press patches; a cable press
-  // selects it on a release without movement (a drag off a cable does nothing).
-  const studioGestures = {
-    pick: (e: PointerEvent): SocketPick =>
-      studioPick({ x: e.clientX, y: e.clientY }, pointerKind(e)),
-    socket: (
-      e: PointerEvent,
-      pick: Extract<SocketPick, { kind: "exact" | "near" }>,
-      root: HTMLElement,
-    ): void => patch.begin(e, pick, root),
-    cable: (e: PointerEvent, key: string, root: HTMLElement): void => {
-      beginPointerSession(root, e, {
-        release: (_ev, moved) => {
-          if (!moved) selectedCableKey = key;
-        },
-        cancel: () => {},
-      });
-    },
-  };
-  // The reason the held cable can't connect where it is — hovering an illegal socket, or the last
-  // release on one — kept visible so another destination can be chosen.
-  const patchReason = $derived(
-    dragCable?.verdict && !dragCable.verdict.ok
-      ? dragCable.verdict.reason
-      : (dragCable?.rejection?.reason ?? null),
-  );
 
   const otherEndLabel = (id: string): string =>
     cableView.otherEndLabel(scene, currentSpace, WALL_LABELS, id);
@@ -340,14 +285,6 @@
   // Connection introspection is pure scene-ops; App binds scene/catalog for cable rendering.
   const connectionKind = (c: Connection): PortKind =>
     sceneOps.connectionKind(session.descriptorOf, c);
-
-  // --- Cable inspector (select a cable to change its type / disconnect it) --------------------------
-  let selectedCableKey = $state<string | null>(null);
-  // The selected connection, or null (also null once it's been disconnected). Fed to the shared
-  // CableInspector, which derives its fitting cable types / loss / domain and edits via the controller.
-  const selectedConn = $derived(
-    scene.patch.connections.find((c) => connKey(c) === selectedCableKey) ?? null,
-  );
 
   // --- Device focus windows (sit down at a device: a large, device-specific interaction surface) -----
   // A simple window manager. Each focusable device opens a *non-modal* floating window (`FloatingWindow`)
@@ -663,10 +600,14 @@
             <Cable
               d={r.path.d}
               kind={connectionKind(r.connection)}
-              selected={r.key === selectedCableKey}
+              selected={r.key === patching.selectedCable}
             />
           {:else}
-            <path class="cable portal" class:selected={r.key === selectedCableKey} d={r.path.d} />
+            <path
+              class="cable portal"
+              class:selected={r.key === patching.selectedCable}
+              d={r.path.d}
+            />
           {/if}
           {#if pass.kind === "main"}
             <path
@@ -678,7 +619,7 @@
               data-cable={r.key}
               style:pointer-events={dragCable ? "none" : "stroke"}
               onkeydown={(e) => {
-                if (e.key === "Enter" || e.key === " ") selectedCableKey = r.key;
+                if (e.key === "Enter" || e.key === " ") patching.selectedCable = r.key;
               }}
             ></path>
           {/if}
@@ -723,7 +664,7 @@
         onPreviewCancel={clearPlacementPreview}
         fitKey={`${currentSpace}:${currentView}`}
         bind:api={worldApi}
-        gestures={studioGestures}
+        gestures={patching.gestures}
       >
         {#snippet cables(api)}
           <!-- The main pass of every drawn cable and portal stub (the cable paint band). -->
@@ -794,19 +735,19 @@
                frame, so it follows device/rack previews, view switches, and settled flips. It paints above
                the panels, masked only by a hidden-face source's own chassis. Source off-view → a floating
                end (the banner names where it came from); source mid-flip → no lead, the pick survives. -->
-          {#if heldCable?.kind === "lead" && dragCable}
-            {#each heldCable.passes as pass, i (i)}
+          {#if patching.held?.kind === "lead" && dragCable}
+            {#each patching.held.passes as pass, i (i)}
               <CablePass {pass} prefix="fg">
                 <Cable
                   drag
-                  d={heldCable.path.d}
+                  d={patching.held.path.d}
                   pending={dragCable.mode === "pending"}
                   legal={dragCable.over && dragCable.legal}
                   illegal={dragCable.over && !dragCable.legal}
                 />
               </CablePass>
             {/each}
-          {:else if heldCable?.kind === "floating" && dragCable}
+          {:else if patching.held?.kind === "floating" && dragCable}
             <circle
               class="pending-end"
               class:legal={dragCable.over && dragCable.legal}
@@ -816,12 +757,12 @@
               r="12"
             />
           {/if}
-          {#if dragCable && patchReason}
+          {#if dragCable && patch.refusal}
             <text
               class="patch-reason-label"
               data-patch-reason
               x={dragCable.free.x + 18}
-              y={dragCable.free.y - 18}>{patchReason}</text
+              y={dragCable.free.y - 18}>{patch.refusal}</text
             >
           {/if}
         {/snippet}
@@ -997,19 +938,19 @@
              another wall/room and click a destination jack to complete (Esc / Cancel to drop it). -->
         <div class="patch-banner" data-pointer-blocker>
           Patching from <strong>{pendingSourceName}</strong> — click a destination jack
-          {#if patchReason}<span class="patch-reason">— {patchReason}</span>{/if}
+          {#if patch.refusal}<span class="patch-reason">— {patch.refusal}</span>{/if}
           <button type="button" onclick={() => patch.cancel()}>Cancel</button>
         </div>
       {/if}
 
-      {#if selectedConn}
+      {#if patching.selectedConnection}
         <!-- Cable inspector (shared with the bench): click a cable to select it, then change its type or
              disconnect it. Only analog links carry a cable (R·C); digital/event links are always ideal. -->
         <CableInspector
           {session}
           {patch}
-          conn={selectedConn}
-          onClose={() => (selectedCableKey = null)}
+          conn={patching.selectedConnection}
+          onClose={() => (patching.selectedCable = null)}
         />
       {/if}
 
