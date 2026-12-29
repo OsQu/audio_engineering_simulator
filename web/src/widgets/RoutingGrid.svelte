@@ -5,7 +5,7 @@
   // via `GridSpec`): each crosspoint's exposed param id is a gain (0 = not routed, up to +12 dB), and a
   // route "exists" precisely when its gain is above zero. Deriving the routes/ids from the labels keeps it
   // robust to id shifts — the structure comes from the data, not hard-coded positions — so the guardrail
-  // covers the cells via a **declared range** (they aren't literal ids in any surface's source).
+  // covers the cells by those same labels (they aren't literal ids in any surface's source).
   //
   // Rather than a full N×M wall of knobs (the 8i6 matrix alone is 14×14 = 196 crosspoints, nearly all
   // idle), it shows **only the live routes** as a compact list — one row per active crosspoint (`input →

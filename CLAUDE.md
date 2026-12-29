@@ -261,6 +261,10 @@ so they're asserted numerically against hand calculations.
 - **WASM is not rebuilt by the gates.** Any change crossing `catalog()`/`cable_catalog()`/`parse_patch`
   is invisible in the browser until `pnpm run wasm` (or `wasm:watch`) rebuilds `web/public/`. Rebuild
   before browser-checking, and mention it in the handoff/PR.
+- **Rust ↔ web contract fixtures.** Changing the catalog, cables or `Patch` makes
+  `web/test/fixtures/engine-contract.json` stale; refresh it with
+  `UPDATE_WEB_CONTRACT=1 cargo test -p devices --test web_contract`, then run `pnpm run test`. If a param,
+  port or config id changed meaning, bump `SCHEMA_VERSION` and run `UPDATE_SAVED_IDS=1 pnpm run test saved-ids`.
 - **`$state` → `postMessage`.** Svelte 5 `$state` values are Proxies; posting them to the worklet throws
   `DataCloneError`. Pass `$state.snapshot(...)` (see `plainPatch()` in `web/src/session.svelte.ts`) at every boundary.
 - **Biome.** `/biome.json` is strict JSON — a comment silently drops Biome to default config. One config

@@ -12,7 +12,8 @@ import type { Patch } from "./scene";
 import type { Room, Vec3, Wall } from "./spatial";
 import studioSpaces from "./studio-spaces.json";
 
-/** Bump when a saved scene can no longer load correctly; old saves are discarded. */
+/** Bump when a saved scene can no longer load correctly; old saves are discarded. That includes a param
+ *  or port id that comes to mean something else (test/saved-ids.test.ts). */
 export const SCHEMA_VERSION = 18;
 
 /** A space (room) in the studio — a UI grouping over the one engine graph (the engine never knows
