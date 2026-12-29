@@ -32,8 +32,19 @@ pub trait DawControl {
     /// The transport, read-only — for the playhead and rolling/recording state the UI polls.
     fn transport(&self) -> &Transport;
 
-    /// The transport, mutable — play/stop/seek/record-enable.
-    fn transport_mut(&mut self) -> &mut Transport;
+    /// Start the transport rolling, playing whatever each track's playback stream holds.
+    fn play(&mut self);
+
+    /// Stop the transport (the playhead holds) and drop every track's buffered playback, so the next
+    /// play starts with what the host feeds from then on. Captured audio stays for the host to drain.
+    fn stop(&mut self);
+
+    /// Jump the playhead to digital-sample position `pos`, rolling or stopped, and drop every track's
+    /// buffered playback: it belongs to the old position. Captured audio stays.
+    fn seek(&mut self, pos: u64);
+
+    /// Enable or disable recording, independently of rolling.
+    fn set_record_enabled(&mut self, on: bool);
 
     /// Assign track `track`'s record/monitor source to send lane `lane`. No-op for a bad track.
     fn set_track_input(&mut self, track: usize, lane: usize);

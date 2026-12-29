@@ -614,15 +614,16 @@ impl SceneEngine {
     pub fn transport_play(&mut self, device: &str) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().play();
+            daw.play();
         }
     }
 
-    /// Stop `device`'s transport (the playhead holds — no rewind). No-op if `device` isn't a DAW.
+    /// Stop `device`'s transport (the playhead holds — no rewind) and drop its
+    /// buffered playback. No-op if `device` isn't a DAW.
     pub fn transport_stop(&mut self, device: &str) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().stop();
+            daw.stop();
         }
     }
 
@@ -631,16 +632,17 @@ impl SceneEngine {
     pub fn transport_record_enable(&mut self, device: &str, on: bool) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().set_record_enabled(on);
+            daw.set_record_enabled(on);
         }
     }
 
-    /// Jump `device`'s playhead to digital-sample position `pos` (negative clamps to 0). No-op if
-    /// `device` isn't a DAW.
+    /// Jump `device`'s playhead to digital-sample position `pos` (negative clamps to 0) and drop
+    /// its buffered playback, so feed the new position's audio after this. No-op if `device` isn't a
+    /// DAW.
     pub fn transport_seek(&mut self, device: &str, pos: f64) {
         self.release_retired();
         if let Some(daw) = self.current.daw(device) {
-            daw.transport_mut().seek(pos.max(0.0) as u64);
+            daw.seek(pos.max(0.0) as u64);
         }
     }
 
