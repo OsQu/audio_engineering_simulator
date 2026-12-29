@@ -24,7 +24,7 @@
   const skin = $derived(skinFor(props.typeId));
   const handle = makeHandle(untrack(() => props));
   // Every readout (Peak, RMS per lane), grouped by bank. The bars are thin and unlabelled so all banks fit
-  // the front; a bar's tooltip names its lane and level, and the mixer surface shows the numbers.
+  // the front; a bar's tooltip names its lane and level in numbers.
   const banks = $derived(meterBanks(props.readouts ?? []));
 
   // Physical control sizes in **mm** (panel is 1 px/mm; the world/bench zoom scales it), inherited by the

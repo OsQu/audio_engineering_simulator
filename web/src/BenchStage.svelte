@@ -715,7 +715,7 @@
               data-chrome-for={bd.id}
               role="toolbar"
               tabindex="-1"
-              aria-label="{bd.id} controls"
+              aria-label="{bd.desc.name} controls"
               class:open={openChromeId === bd.id}
               style:left="{frame.x}px"
               style:top="{frame.y}px"

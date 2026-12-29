@@ -42,6 +42,7 @@
   import CablePass from "./widgets/CablePass.svelte";
   import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
   import * as placement from "./placement";
+  import { connectionLosses } from "./bench-watch";
   import * as sceneOps from "./scene-ops";
   import { footprint, type Room, type Wall } from "./spatial";
   import Cable from "./widgets/Cable.svelte";
@@ -217,6 +218,7 @@
   // --- Patch cables --------------------------------------------------------------------
   // A stable key for a connection (its two endpoints), for the {#each} in the cable overlay.
   const connKey = sceneOps.connKey;
+  const deviceName = (id: string): string => session.descriptorOf(id)?.name ?? id;
 
   // The one cable-resolution input every cable-like presentation shares: preview-aware chassis
   // silhouettes and slot frames (leads follow a drag), settled faces, the face-local geometry index,
@@ -1157,14 +1159,11 @@
             {/each}
           </ul>
           <ul class="loss-list">
-            {#each scene.patch.connections as c, i (connKey(c))}
-              {@const loss = session.losses[i]}
-              {#if loss !== undefined && loss !== null}
-                <li>
-                  {c.from.device} → {c.to.device}
-                  <strong>{loss.toFixed(2)} dB</strong> loading
-                </li>
-              {/if}
+            {#each connectionLosses(scene.patch.connections, session.losses, deviceName) as l (l.key)}
+              <li>
+                {l.from} → {l.to}
+                <strong>{l.loss.toFixed(2)} dB</strong> loading
+              </li>
             {/each}
           </ul>
         </div>
