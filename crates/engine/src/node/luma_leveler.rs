@@ -15,12 +15,19 @@ use crate::signal::{AnalogRate, Lane, Volts};
 /// That ordering preserves ideal common-mode rejection; the processed differential output is then split
 /// equally and oppositely across the two output conductors. It is a voltage-domain line processor — no
 /// converter or digital carrier is involved.
+///
+/// It is an RMS detector, because its threshold is in dBu: a mean-square average sets the attack, and
+/// the optical release lets the level it reached fall slowly.
 pub struct LumaLeveler {
-    detector_coeff_attack: f64,
+    mean_square_coeff: f64,
     optical_release_coeffs: [f64; Self::OPTICAL_RELEASE_STEPS],
     optical_memory_charge_coeff: f64,
     optical_memory_fade_coeff: f64,
     output_meter_coeff: f64,
+    /// Running mean of the squared differential input, in V².
+    mean_square: f64,
+    /// Detected level in volts RMS: `mean_square`'s root on the way up, the optical release on the way
+    /// down.
     detector: f64,
     optical_memory: f64,
     output_mean_square: f64,
@@ -52,7 +59,9 @@ impl LumaLeveler {
     const OUTPUT_RAIL_PER_LEG_V: f32 = 20.0;
     const PEAK_REDUCTION_DEFAULT: f32 = 0.0;
     const GAIN_DEFAULT: f32 = 1.0;
-    const ATTACK_MS: f64 = 10.0;
+    /// Time constant of the detector's mean square. A level step's root reaches √(1 − e^(−1/2)) = 63 %
+    /// after half of it, which is the 10 ms attack.
+    const MEAN_SQUARE_MS: f64 = 20.0;
     const OPTICAL_RELEASE_MIN_MS: f64 = 500.0;
     const OPTICAL_RELEASE_MAX_MS: f64 = 5_000.0;
     const OPTICAL_MEMORY_CHARGE_MS: f64 = 125.0;
@@ -69,11 +78,12 @@ impl LumaLeveler {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            detector_coeff_attack: 1.0,
+            mean_square_coeff: 1.0,
             optical_release_coeffs: [1.0; Self::OPTICAL_RELEASE_STEPS],
             optical_memory_charge_coeff: 1.0,
             optical_memory_fade_coeff: 1.0,
             output_meter_coeff: 1.0,
+            mean_square: 0.0,
             detector: 0.0,
             optical_memory: 0.0,
             output_mean_square: 0.0,
@@ -195,7 +205,7 @@ impl Node for LumaLeveler {
     }
 
     fn prepare(&mut self, rate: AnalogRate) {
-        self.detector_coeff_attack = Self::coeff(rate, Self::ATTACK_MS);
+        self.mean_square_coeff = Self::coeff(rate, Self::MEAN_SQUARE_MS);
         for (index, coeff) in self.optical_release_coeffs.iter_mut().enumerate() {
             let memory = index as f64 / (Self::OPTICAL_RELEASE_STEPS - 1) as f64;
             let release_ms = Self::OPTICAL_RELEASE_MIN_MS
@@ -213,7 +223,8 @@ impl Node for LumaLeveler {
         let (out_plus, out_minus) = outputs.split_at_mut(1);
         let out_plus = out_plus[0].voltage_mut().as_mut_slice();
         let out_minus = out_minus[0].voltage_mut().as_mut_slice();
-        let (attack, meter_coeff) = (self.detector_coeff_attack, self.output_meter_coeff);
+        let (square_coeff, meter_coeff) = (self.mean_square_coeff, self.output_meter_coeff);
+        let mut mean_square = self.mean_square;
         let (mut detector, mut output_mean_square) = (self.detector, self.output_mean_square);
         let mut gain_reduction_db = 0.0_f32;
 
@@ -227,13 +238,14 @@ impl Node for LumaLeveler {
             // Difference first: a shared phantom pedestal or cable pickup cancels while both legs
             // remain linear. Compression never sees common-mode voltage.
             let differential = p - n;
-            let magnitude = f64::from(differential.abs());
-            let coeff = if magnitude > detector {
-                attack
+            let square = f64::from(differential) * f64::from(differential);
+            mean_square = flush_denormal(mean_square + square_coeff * (square - mean_square));
+            let rms = mean_square.sqrt();
+            detector = if rms > detector {
+                rms
             } else {
-                self.release_coeff()
+                flush_denormal(detector + self.release_coeff() * (rms - detector))
             };
-            detector = flush_denormal(detector + coeff * (magnitude - detector));
 
             let peak_reduction =
                 params.value_at_or(Self::PEAK_REDUCTION, i, Self::PEAK_REDUCTION_DEFAULT);
@@ -259,6 +271,7 @@ impl Node for LumaLeveler {
             gain_reduction_db = reduction as f32;
         }
 
+        self.mean_square = mean_square;
         self.detector = detector;
         self.output_mean_square = output_mean_square;
         self.gain_reduction_db = gain_reduction_db;
@@ -281,10 +294,10 @@ mod tests {
     use super::*;
     use crate::electrical::Ohms;
     use crate::graph::Graph;
-    use crate::param::ParamQueue;
+    use crate::param::{ParamQueue, Smoother};
     use crate::signal::VoltageBuffer;
     use crate::test_util::rate;
-    use crate::test_util::{BalancedTestSource, process_voltage};
+    use crate::test_util::{BalancedTestSource, process_voltage, sine};
     use crate::{Volts, compile};
     use approx::assert_relative_eq;
 
@@ -341,14 +354,14 @@ mod tests {
 
     #[test]
     fn detector_reaches_sixty_three_percent_after_ten_ms() {
-        // One 10 ms time constant at 384 kHz is 3,840 samples. A one-pole step reaches
-        // 1 − e^(−1) = 0.63212 of its 1 V target; the uncompressed default has no effect here.
+        // 10 ms at 384 kHz is 3,840 samples, half the 20 ms mean-square time constant. A 1 V step's
+        // mean square reaches 1 − e^(−1/2) = 0.39347 V², so its root reads 0.62727 V.
         let mut leveler = LumaLeveler::new();
         leveler.prepare(rate());
         let input = vec![1.0; 3_840];
         let silent = vec![0.0; input.len()];
         let _ = process(&mut leveler, &input, &silent);
-        assert_relative_eq!(leveler.detector, 1.0 - (-1.0_f64).exp(), epsilon = 1e-3);
+        assert_relative_eq!(leveler.detector, 0.627_27, epsilon = 1e-4);
     }
 
     #[test]
@@ -477,5 +490,29 @@ mod tests {
             peak < 1e-4,
             "powered-off output must be silent, got {peak} V"
         );
+    }
+
+    #[test]
+    fn a_sine_ten_db_over_the_threshold_is_reduced_by_the_ratio() {
+        // Peak Reduction 0.5 puts the threshold at 20 − 40·0.5 = 0 dBu. A +10 dBu sine is
+        // 0.774597·10^(10/20) = 2.44949 V RMS = 3.46410 V peak, 10 dB over and clear of the ±3 dB
+        // knee, so 3:1 takes off 10·(1 − 1/3) = 6.67 dB.
+        let mut leveler = LumaLeveler::new();
+        leveler.prepare(rate());
+        let tone = sine(1_000.0, Volts::new(3.464_10), 192_000, rate());
+        let input = [
+            Lane::Voltage(tone),
+            Lane::Voltage(VoltageBuffer::zeros(192_000, rate())),
+        ];
+        let mut output = [
+            Lane::Voltage(VoltageBuffer::zeros(192_000, rate())),
+            Lane::Voltage(VoltageBuffer::zeros(192_000, rate())),
+        ];
+        // Settled smoothers for Peak Reduction, Gain, Limit and Power, in declaration order.
+        let settled = [0.5, 1.0, 0.0, 1.0].map(|v| Smoother::new(v, 0.0, 100.0, 1.0));
+        leveler.process(&Params::new(&settled, 192_000), &input, &mut output);
+        let mut readouts = [0.0; 2];
+        leveler.read_readouts(&mut readouts);
+        assert_relative_eq!(readouts[0], 6.6667, epsilon = 0.05);
     }
 }
