@@ -44,7 +44,7 @@ Hot-path flow:
 ```text
 LumaLeveler::process(params, [V+, V−], [out+, out−])
   differential = V+ − V−                    // precedes detector and gain computer
-  envelope.step(abs(differential))           // fixed ~10 ms attack, simplified release
+  envelope.step(rms(differential))           // RMS, ~10 ms attack, simplified release
   soft_knee_gain(envelope, peak_reduction, limit)
   post_gain = compression_gain × makeup_gain
   out+ = +0.5 × differential × post_gain × powered
@@ -68,8 +68,8 @@ Test oracles:
   output legs, with the `V+ − V−` and `±0.5` hand calculation in the test comment;
 - static signals above the threshold verify the documented soft-knee / Compress-versus-Limit ordering and
   a bounded 0–40 dB gain-reduction range;
-- a detector step at the analog rate verifies the ~63% one-time-constant response at 10 ms, with the
-  `1 − e^-1` calculation stated;
+- a detector step at the analog rate verifies the ~63% response at 10 ms, with the `√(1 − e^-1/2)`
+  calculation (the root of a 20 ms mean square) stated;
 - power changes glide to silence via the declared smoother, and output-dBu / gain-reduction readings are
   derived from the processed voltage rather than copied from a control value;
 - catalog tests prove the single node's balanced XLR face, IDs, controls, and readings agree.
@@ -172,7 +172,7 @@ memory; attack remains the existing fixed 10 ms.
 
 ```text
 differential = V+ − V−
-detector = attack_or_release(detector, abs(differential), release_ms(optical_memory))
+detector = max_or_release(detector, rms(differential), release_ms(optical_memory))
 reduction = soft_knee_gain(detector, Peak Reduction, Compress/Limit)
 optical_memory = one_pole(optical_memory, reduction / 40, charge_or_fade_coeff)
 output = balanced_split(differential × reduction_gain × Gain × Power)
