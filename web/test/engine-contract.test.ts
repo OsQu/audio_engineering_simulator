@@ -8,14 +8,19 @@ import {
   type ConfigDescriptor,
   type ConfigOption,
   type Connector,
+  type Crosspoint,
   connectorsCompatible,
   type DeviceDescriptor,
   type FormFactor,
+  type LevelRange,
+  type MatrixDescriptor,
+  type MeterPoint,
   type ParamDescriptor,
   type PortDescriptor,
   type PortDirection,
   type PortKind,
   type ReadoutDescriptor,
+  type RecorderDescriptor,
 } from "../src/catalog";
 import type {
   CableSpec,
@@ -26,7 +31,7 @@ import type {
   Patch,
   PortRef,
 } from "../src/scene";
-import { defaultScene } from "../src/scene-store";
+import { defaultScene, defaultTrack } from "../src/scene-store";
 import { engineContract, rustDescriptor } from "./fixtures/engine-contract";
 import {
   array,
@@ -75,6 +80,7 @@ const formFactor: Check<FormFactor> = (value, path) =>
     ? rackmount(value, path)
     : desktop(value, path);
 
+const crosspoint = object<Crosspoint>({ input: number, output: number });
 const param = object<ParamDescriptor>({
   id: number,
   label: string,
@@ -84,6 +90,7 @@ const param = object<ParamDescriptor>({
   min: number,
   max: number,
   default: number,
+  crosspoint: optional(crosspoint),
 });
 const port = object<PortDescriptor>({
   id: number,
@@ -96,7 +103,21 @@ const port = object<PortDescriptor>({
   delayed: boolean,
   duplexPartner: optional(number),
 });
-const readout = object<ReadoutDescriptor>({ id: number, label: string, unit: string });
+const meter = object<MeterPoint>({
+  group: oneOf({ send: true, track: true, return: true }),
+  lane: number,
+  measure: oneOf({ peak: true, rms: true }),
+});
+const readout = object<ReadoutDescriptor>({
+  id: number,
+  label: string,
+  unit: string,
+  meter: optional(meter),
+  fullScaleDbu: optional(number),
+});
+const matrix = object<MatrixDescriptor>({ inputs: array(string), outputs: array(string) });
+const levelRange = object<LevelRange>({ min: number, max: number, default: number });
+const recorder = object<RecorderDescriptor>({ sampleRateHz: number, trackLevel: levelRange });
 const configOption = object<ConfigOption>({ label: string, value: number });
 const config = object<ConfigDescriptor>({
   key: string,
@@ -115,6 +136,8 @@ const device = object<DeviceDescriptor>({
   ports: array(port),
   readouts: array(readout),
   configs: array(config),
+  matrix: optional(matrix),
+  recorder: optional(recorder),
 });
 const cable = object<CableType>({
   typeId: string,
@@ -158,7 +181,21 @@ describe("Rust output matches the TypeScript types", () => {
     expect(array(device)(engineContract.catalog, "catalog")).toEqual([]);
     expect(device(engineContract.sizedComputer.descriptor, "sizedComputer")).toEqual([]);
     // A field TypeScript declares but Rust never sends is a rename too.
-    const shapes = { device, param, port, readout, config, configOption, rackmount, desktop };
+    const shapes = {
+      device,
+      param,
+      crosspoint,
+      port,
+      readout,
+      meter,
+      config,
+      configOption,
+      matrix,
+      recorder,
+      levelRange,
+      rackmount,
+      desktop,
+    };
     for (const [name, shape] of Object.entries(shapes)) expect(shape.unseen(), name).toEqual([]);
   });
 
@@ -224,6 +261,10 @@ describe("the default scene names what it means to in the Rust catalog", () => {
   it("the computer's config, which the fixture describes it at", () => {
     const computer = scene.patch.devices.find((d) => d.typeId === "computer");
     expect(sizedComputer.config).toEqual(expect.arrayContaining(computer?.config ?? []));
+  });
+
+  it("a fresh track's fader sits where the recorder starts it", () => {
+    expect(defaultTrack(0, 2).level).toBe(sizedComputer.descriptor.recorder?.trackLevel.default);
   });
 
   it("connections", () => {

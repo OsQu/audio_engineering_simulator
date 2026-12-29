@@ -466,6 +466,8 @@
       ports: d.ports,
       readouts: d.readouts,
       configs: d.configs,
+      matrix: d.matrix,
+      recorder: d.recorder,
       flipped,
       valueFor: (id: number) => session.paramValue(deviceId, d, id),
       readingFor: (id: number) => session.readingFor(deviceId, id),

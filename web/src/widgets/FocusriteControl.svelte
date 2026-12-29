@@ -8,10 +8,10 @@
   // crosspoint gain.
   //
   // The **preamp switches** are placed with literal ids so the guardrail can statically confirm this
-  // surface covers Pad/Air (1/2/4/5). The **matrix grid** is data-rendered by `RoutingGrid` — it derives
-  // its rows/cols and per-cell param ids from the crosspoint params (those whose label reads "input →
-  // output"), so its ids aren't literal in the source; the faceplate test finds the grid here and
-  // covers them by those same labels. Exposed ids from the Rust entry (full 8i6):
+  // surface covers Pad/Air (1/2/4/5). The **matrix grid** is data-rendered by `RoutingGrid` — it takes
+  // its rows/cols from the descriptor's matrix and its per-cell param ids from the params that carry a
+  // crosspoint, so its ids aren't literal in the source; the faceplate test finds the grid here and
+  // counts those params as covered. Exposed ids from the Rust entry (full 8i6):
   // 0 Gain1 · 1 Pad1 · 2 Air1 · 3 Gain2 · 4 Pad2 · 5 Air2 · 6 Phones1 · 7 Phones2 · 8–203 crosspoints ·
   // 204 Monitor · 205 Power.
   import { untrack } from "svelte";
@@ -24,8 +24,6 @@
   let props: DeviceUiProps = $props();
   // The handle reads reactive props at call time, so capture the (stable) props object once.
   setDeviceHandle(makeHandle(untrack(() => props)));
-
-  const hasRouting = $derived((props.params ?? []).some((p) => p.label.includes("→")));
 </script>
 
 <div class="focusrite">
@@ -52,11 +50,11 @@
     </div>
   </section>
 
-  {#if hasRouting}
+  {#if props.matrix}
     <section>
       <span class="section-title">Routing</span>
       <p class="hint">Active routes only — add an input → output pair, then set its level.</p>
-      <RoutingGrid params={props.params} />
+      <RoutingGrid params={props.params} matrix={props.matrix} />
     </section>
   {/if}
 </div>

@@ -16,7 +16,22 @@
 //! [`drain_record_into`](DawControl::drain_record_into) copies into a caller-owned buffer.
 
 use crate::byte_ring::ByteRing;
+use crate::signal::SampleRate;
 use crate::transport::Transport;
+
+/// What a DAW node declares about itself for a host to present: the facts its control surface runs on,
+/// fixed at construction (the DAW peer of a node's port faces and [`ParamDecl`](crate::ParamDecl)s).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DawFace {
+    /// The digital rate the node was built at — the clock the playhead and the takes count in.
+    pub rate: SampleRate,
+    /// Lowest fader gain (linear) a track accepts.
+    pub track_level_min: f32,
+    /// Highest fader gain (linear) a track accepts; higher targets clamp to it.
+    pub track_level_max: f32,
+    /// The fader gain (linear) a fresh track sits at.
+    pub track_level_default: f32,
+}
 
 /// The host-facing control surface of a DAW/recorder node: its [`Transport`], per-track channel-strip
 /// controls, and per-track file-byte streams. Implemented by
@@ -26,6 +41,9 @@ use crate::transport::Transport;
 /// All methods are **off the audio thread** (host gestures between blocks); track/lane indices out of
 /// range are silent no-ops (or an empty drain), never a panic.
 pub trait DawControl {
+    /// The node's fixed facts: its digital rate and its track-fader range.
+    fn face(&self) -> DawFace;
+
     /// Number of mono tracks this DAW carries — the valid `track` index range is `0..track_count()`.
     fn track_count(&self) -> usize;
 

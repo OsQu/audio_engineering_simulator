@@ -1,24 +1,24 @@
-// Scarlett 8i6 input-gain LED rings. The engine exposes the input peaks in dBu, while the reference
-// device labels its tri-colour thresholds in dBFS. Its modeled ADC is full scale at 1 V peak, which is
-// 20·log10(1 / 0.7746) dBu; translate the documented -24 / -6 / 0 dBFS boundaries into that readout
-// scale here, rather than teaching the general DeviceHandle about this one chassis calibration.
+// Scarlett 8i6 input-gain LED rings. The reference device specifies its tri-colour thresholds in dBFS,
+// while the engine meters the input ahead of the converter, in dBu. The readout's descriptor says where
+// on that scale the converter reaches full scale; the thresholds sit relative to it.
 
 export type ScarlettGainHaloState = "off" | "green" | "amber" | "red";
 
-const ADC_FULL_SCALE_DBU = 20 * Math.log10(1 / 0.7746);
+/** The documented lower bound of each colour, in dBFS. */
+const THRESHOLDS_DBFS = { green: -24, amber: -6, red: 0 } as const;
 
-export const SCARLETT_GAIN_HALO_THRESHOLDS_DBU = {
-  green: ADC_FULL_SCALE_DBU - 24,
-  amber: ADC_FULL_SCALE_DBU - 6,
-  red: ADC_FULL_SCALE_DBU,
-} as const;
-
-/** Maps an input peak readout (dBu) onto the Scarlett's documented LED-ring state. */
-export function scarlettGainHaloState(peakDbu: number): ScarlettGainHaloState {
-  // Silence is represented as -∞ by level readouts. Treat every non-finite value as unlit so a stale
-  // or invalid UI value cannot create a false signal/clip indication.
-  if (!Number.isFinite(peakDbu) || peakDbu < SCARLETT_GAIN_HALO_THRESHOLDS_DBU.green) return "off";
-  if (peakDbu < SCARLETT_GAIN_HALO_THRESHOLDS_DBU.amber) return "green";
-  if (peakDbu < SCARLETT_GAIN_HALO_THRESHOLDS_DBU.red) return "amber";
+/** Maps an input peak readout (dBu) onto the Scarlett's documented LED-ring state. `fullScaleDbu` is the
+ *  reading at 0 dBFS; without it the level can't be placed, so the ring stays dark. */
+export function scarlettGainHaloState(
+  peakDbu: number,
+  fullScaleDbu: number | undefined,
+): ScarlettGainHaloState {
+  // Treat every non-finite reading as unlit, so silence (-∞) or an invalid value can't create a false
+  // signal/clip indication.
+  if (fullScaleDbu === undefined || !Number.isFinite(peakDbu)) return "off";
+  const dbfs = peakDbu - fullScaleDbu;
+  if (dbfs < THRESHOLDS_DBFS.green) return "off";
+  if (dbfs < THRESHOLDS_DBFS.amber) return "green";
+  if (dbfs < THRESHOLDS_DBFS.red) return "amber";
   return "red";
 }

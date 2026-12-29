@@ -30,10 +30,12 @@ pub(super) const VU_METER: CatalogEntry = CatalogEntry {
         ReadoutUi {
             label: "VU",
             unit: "VU",
+            full_scale: None,
         },
         ReadoutUi {
             label: "Peak",
             unit: "dBu",
+            full_scale: None,
         },
     ]),
     configs: &[],
