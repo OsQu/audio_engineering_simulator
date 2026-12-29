@@ -18,6 +18,8 @@
 //! single-consumer hand-off (host thread → audio thread); a fully lock-free shared-memory transport
 //! is not yet built.
 
+use crate::signal::SampleBuffer;
+
 /// A node-local parameter identifier: its index in the node's
 /// [`params()`](crate::Node::params) declaration list. A node names its params with `const`s
 /// (e.g. `GainStage::GAIN`); the host addresses one with `(NodeId, ParamId)`.
@@ -131,15 +133,24 @@ fn clamp_toward(v: f64, target: f64, step: f64) -> f64 {
 /// present — i.e. when the node runs outside a schedule (a direct unit test passes
 /// [`Params::EMPTY`]); in a compiled schedule every declared param is present and the fallback is
 /// never used, so a node passes its own construction-time value as the natural default.
+///
+/// **Glides run on the analog clock.** Every smoother steps once per analog sample, so the index
+/// here is an analog one. A node looping over a digital lane, which holds fewer samples per block,
+/// reads through [`for_samples`](Self::for_samples) instead.
 pub struct Params<'a> {
     smoothers: &'a [Smoother],
+    /// Analog samples in the current block — the span the smoothers advance by after it.
+    block_len: usize,
 }
 
 impl<'a> Params<'a> {
-    /// A view over one node's smoothers — built by the schedule for each
-    /// [`Node::process`](crate::Node::process) call.
-    pub(crate) fn new(smoothers: &'a [Smoother]) -> Self {
-        Self { smoothers }
+    /// A view over one node's smoothers for a block of `block_len` analog samples — built by the
+    /// schedule for each [`Node::process`](crate::Node::process) call.
+    pub(crate) fn new(smoothers: &'a [Smoother], block_len: usize) -> Self {
+        Self {
+            smoothers,
+            block_len,
+        }
     }
 }
 
@@ -147,10 +158,13 @@ impl Params<'_> {
     /// An empty view — no params present. Every [`value_at_or`](Self::value_at_or) returns its
     /// fallback. Used by nodes run outside a schedule (direct unit tests) and by `process`'s
     /// no-input path.
-    pub const EMPTY: Params<'static> = Params { smoothers: &[] };
+    pub const EMPTY: Params<'static> = Params {
+        smoothers: &[],
+        block_len: 0,
+    };
 
-    /// The within-block ramped value of param `id` at sample offset `i`, or `default` if the node
-    /// has no such param (it isn't running under a schedule). Hot path.
+    /// The within-block ramped value of param `id` at **analog** sample offset `i`, or `default`
+    /// if the node has no such param (it isn't running under a schedule). Hot path.
     #[inline]
     pub fn value_at_or(&self, id: ParamId, i: usize, default: f32) -> f32 {
         match self.smoothers.get(id.0 as usize) {
@@ -164,6 +178,41 @@ impl Params<'_> {
     #[inline]
     pub fn value_or(&self, id: ParamId, default: f32) -> f32 {
         self.value_at_or(id, 0, default)
+    }
+
+    /// The same values indexed by the samples of digital `lane`, whose block covers the same time
+    /// in fewer samples. `compile` sizes a digital lane as `block_len / M`, where `M` is the
+    /// analog-to-digital rate ratio, so the lane's own length gives `M`.
+    #[inline]
+    #[must_use]
+    pub fn for_samples(&self, lane: &SampleBuffer) -> SampleParams<'_> {
+        SampleParams {
+            smoothers: self.smoothers,
+            stride: self.block_len / lane.len().max(1),
+        }
+    }
+}
+
+/// A [`Params`] view read at a **digital** sample index — see [`Params::for_samples`].
+///
+/// Digital sample `i` reads the glide at analog offset `i·M`, so the reads span the whole block and
+/// meet the next block's start value. Reading a glide at `i` itself would play only the first `1/M`
+/// of each block's ramp, then jump the rest at the block boundary: a click.
+pub struct SampleParams<'a> {
+    smoothers: &'a [Smoother],
+    /// Analog samples per digital sample (`M`).
+    stride: usize,
+}
+
+impl SampleParams<'_> {
+    /// The ramped value of param `id` at digital sample `i` of the block, or `default` if the node
+    /// has no such param (as [`Params::value_at_or`]). Hot path.
+    #[inline]
+    pub fn value_at_or(&self, id: ParamId, i: usize, default: f32) -> f32 {
+        match self.smoothers.get(id.0 as usize) {
+            Some(s) => s.value_at(i * self.stride),
+            None => default,
+        }
     }
 }
 

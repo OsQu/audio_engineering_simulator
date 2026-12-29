@@ -15,16 +15,21 @@ const DEFAULT_STOPBAND_DB: f64 = 96.0;
 /// A **DA converter**: it lifts a digital stream back to the oversampled analog rate, the modeled
 /// boundary where dBFS samples become volts. The mirror of [`AdConverter`](super::AdConverter).
 ///
-/// Two stages, in order:
-/// 1. **Reconstruction interpolation** — a polyphase windowed-sinc FIR ([`Interpolator`]) upsamples
+/// Three stages, in order:
+/// 1. **Full-scale limit** — each sample is hard-limited to ±1.0. The digital path carries floats, so
+///    a mixer or gain can push a sample past full scale, but a converter has no code above it: a
+///    digital over clips here, and its harmonics are in the analog output.
+/// 2. **Reconstruction interpolation** — a polyphase windowed-sinc FIR ([`Interpolator`]) upsamples
 ///    the digital stream to the analog rate, inserting `M − 1` zeros between samples and low-passing
 ///    at the pre-upsampling Nyquist so the spectral images of the zero-stuffed signal are rejected.
 ///    Its tap count is the "weak filter" knob ([`with_recon_taps`](Self::with_recon_taps)); a short
 ///    kernel leaves images in the band (audible imaging).
-/// 2. **De-calibration** — the normalized samples (±1.0 = full scale) are scaled by the converter's
-///    **reference voltage** (the peak volts at full scale), so full scale leaves as ±reference volts.
-///    The same calibration the AD applies in reverse; a 13.80 V-peak reference puts −18 dBFS back at
-///    +4 dBu. Interpolation is linear, so this scaling commutes with stage 1 — it's done in place on
+///    The curve it draws **may overshoot full scale between samples** (an inter-sample peak), as in a
+///    real converter: only the samples are limited, never the reconstructed waveform.
+/// 3. **De-calibration** — the normalized samples (±1.0 = full scale) are scaled by the converter's
+///    **reference voltage** (the peak volts at full scale), so a full-scale sample leaves as
+///    ±reference volts. The same calibration the AD applies in reverse; a 13.80 V-peak reference puts
+///    −18 dBFS back at +4 dBu. Interpolation is linear, so this scaling commutes with stage 2 — it's done in place on
 ///    the analog output after interpolation.
 ///
 /// One digital channel in, single-ended analog out (converters are mono; a balanced line driver is
@@ -134,15 +139,20 @@ impl Node for DaConverter {
         let src = inputs[0].sample().as_slice();
         let out = outputs[0].voltage_mut().as_mut_slice();
 
-        // 1. Reconstruct: interpolate the normalized samples up to the analog rate (still normalized).
+        // 1. + 2. Limit each sample to full scale, then interpolate it up to the analog rate (still
+        //    normalized). Fed one sample at a time, so the limited copy needs no scratch buffer. The
+        //    output is not limited: overshoot between samples is part of reconstruction.
         if let Some(interp) = &mut self.interp {
-            interp.process(src, out);
+            let factor = interp.factor();
+            for (&sample, slots) in src.iter().zip(out.chunks_mut(factor)) {
+                interp.process(&[sample.clamp(-1.0, 1.0)], slots);
+            }
         }
 
-        // 2. De-calibrate: full scale ±1.0 → ±reference volts. Linear, so it commutes with stage 1.
-        //    Then 3. gate by `powered` (last, like `GainStage`). The output is analog-rate, so the
-        //    smoothed gate is read per-sample with `value_at(i)` directly (no `i·M` — the AD's
-        //    concern), matching the once-per-block smoother advance for a click-free transition.
+        // 3. De-calibrate: full scale ±1.0 → ±reference volts. Linear, so it commutes with stage 2.
+        //    Then 4. gate by `powered` (last, like `GainStage`). The output is analog-rate, so the
+        //    smoothed gate is read per-sample with `value_at_or(i)` directly, matching the
+        //    once-per-block smoother advance for a click-free transition.
         let reference = self.reference;
         for (i, v) in out.iter_mut().enumerate() {
             let powered = params.value_at_or(Self::POWERED, i, 1.0);
@@ -244,7 +254,7 @@ mod tests {
         let mut out = [Lane::Voltage(VoltageBuffer::zeros(960 * 8, hi()))];
         // POWERED (id 0) settled at 0: value_at(i) == 0 for all i.
         let smoothers = [Smoother::new(0.0, 0.0, 1.0, 1.0)];
-        let params = Params::new(&smoothers);
+        let params = Params::new(&smoothers, 960 * 8);
         da.process(&params, &inp, &mut out);
         assert!(
             out[0].voltage().as_slice().iter().all(|&v| v == 0.0),
@@ -265,5 +275,79 @@ mod tests {
         // 1 kHz when measured on the digital samples directly.
         let dig_amp = tone_amplitude(&samples[100..], 1_000.0, lo_as_analog());
         assert_relative_eq!(dig_amp, 0.5, epsilon = 0.01);
+    }
+
+    #[test]
+    fn a_digital_over_leaves_at_the_reference() {
+        // A steady 4.0 (+12 dBFS) into a 2 V reference: the sample limits to 1.0, and the filter's
+        // unity DC gain puts 1.0 · 2 V = 2 V out. Unlimited it would be 4 · 2 V = 8 V.
+        for sign in [1.0_f32, -1.0] {
+            let mut da =
+                DaConverter::new(lo(), BitDepth::new(24), Volts::new(2.0), Ohms::new(150.0));
+            da.prepare(hi());
+            let out = run(&mut da, &[sign * 4.0; 960]);
+            assert!(
+                out[800..].iter().all(|&v| (v - sign * 2.0).abs() < 2e-3),
+                "a held over should sit at the reference voltage"
+            );
+        }
+    }
+
+    #[test]
+    fn an_over_distorts_the_tone() {
+        // A 0.9 full-scale sine boosted ×4 peaks at A = 3.6, so its samples clip at ±1.
+        // Clipping starts at the angle θ = asin(1/3.6) = 0.28146 rad. Fourier series of that wave:
+        //   b1 = (2A/π)·(θ + sinθ·cosθ) = 2.29183 · (0.28146 + 0.26685) = 1.2566
+        //   b3 = (4/π)·[(A/2)·(sin2θ/2 − sin4θ/4) + cos3θ/3]
+        //      = 1.27324 · [1.8 · (0.26685 − 0.22567) + 0.22140]        = 0.3763
+        // so the third harmonic is 0.3763/1.2566 = 0.30 of the fundamental (−10.5 dB). The samples
+        // are clipped at 48 kHz, so the harmonics near 48 kHz (k ≈ 45–49, each ≤ 4/(π·45) = 0.028)
+        // fold back onto these bins; two of them can move a reading by up to 0.06.
+        let mut da = DaConverter::new(lo(), BitDepth::new(24), Volts::new(1.0), Ohms::new(150.0));
+        da.prepare(hi());
+        let out = run(&mut da, &digital_sine(1_000.0, 0.9 * 4.0, 960));
+        // Whole 384-sample cycles after settling, so the harmonic bins stay orthogonal.
+        let settled = &out[384 * 4..];
+        let fund = tone_amplitude(settled, 1_000.0, hi());
+        let third = tone_amplitude(settled, 3_000.0, hi());
+        assert_relative_eq!(fund, 1.2566, epsilon = 0.06);
+        assert_relative_eq!(third, 0.3763, epsilon = 0.06);
+    }
+
+    #[test]
+    fn reconstruction_may_overshoot_between_full_scale_samples() {
+        // Samples +1, +1, −1, −1 are a 12 kHz sine (fs/4) sampled at 45°, 135°, … so its true peak
+        // is 1/sin 45° = √2 = 1.414: legal samples, a +3 dB inter-sample peak. Only the samples are
+        // limited, so a 1 V reference must put out the full 1.414 V.
+        let samples: Vec<f32> = [1.0, 1.0, -1.0, -1.0].repeat(240);
+        let mut da = DaConverter::new(lo(), BitDepth::new(24), Volts::new(1.0), Ohms::new(150.0));
+        da.prepare(hi());
+        let out = run(&mut da, &samples);
+        let peak = out[800..].iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+        assert_relative_eq!(peak, std::f32::consts::SQRT_2, epsilon = 0.02);
+    }
+
+    #[test]
+    fn in_range_samples_pass_unchanged() {
+        // Up to and including full scale the limiter is transparent: the output is bit-for-bit the
+        // plain reconstruction filter's, times the reference (2 V). Exact, so compared as bits.
+        let samples = digital_sine(1_000.0, 1.0, 960);
+        let peak = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+        assert_relative_eq!(peak, 1.0, epsilon = 1e-6); // 48 samples/cycle: one lands on the crest
+
+        let mut plain =
+            Interpolator::lowpass(DEFAULT_RECON_TAPS, 8, kaiser_beta(DEFAULT_STOPBAND_DB));
+        let mut expected = vec![0.0_f32; samples.len() * 8];
+        plain.process(&samples, &mut expected);
+
+        let mut da = DaConverter::new(lo(), BitDepth::new(24), Volts::new(2.0), Ohms::new(150.0));
+        da.prepare(hi());
+        let out = run(&mut da, &samples);
+        assert!(
+            out.iter()
+                .zip(&expected)
+                .all(|(v, e)| v.to_bits() == (e * 2.0).to_bits()),
+            "an in-range signal must not be altered"
+        );
     }
 }

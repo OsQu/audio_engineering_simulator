@@ -4,7 +4,10 @@
 
 use crate::support::{SineSource, rate, tone_amplitude};
 use approx::assert_relative_eq;
-use engine::{GainStage, Graph, InputZ, Ohms, VoltageBuffer, Volts, compile, headroom_db};
+use engine::{
+    AdConverter, BitDepth, DaConverter, GainStage, Graph, InputZ, Matrix, Ohms, SampleRate,
+    VoltageBuffer, Volts, compile, headroom_db,
+};
 
 /// `SineSource(amp, freq) → GainStage(gain, rail)`, tapped at the stage output. The source
 /// drives from 1 Ω into the stage's 1 MΩ input, so the loading divider is ~unity (`DIVIDER`)
@@ -99,4 +102,63 @@ fn hard_clipping_generates_odd_harmonics() {
         second / fund < 0.02,
         "symmetric clipping has no even harmonics"
     );
+}
+
+/// `SineSource(0.9 V) → AD → digital gain → DA`, both converters at a 1 V reference and 48 kHz: the
+/// tone enters the digital domain at 0.9 of full scale, clean, and only the digital gain can push it
+/// over. Tapped at the DA, with the converters' settling cycles dropped.
+fn run_digital_gain(gain: f32) -> Vec<f32> {
+    let clock = SampleRate::new(48_000.0);
+    let bits = BitDepth::new(24);
+    let mut g = Graph::new();
+    let src = g.add(SineSource::new(
+        1_000.0,
+        Volts::new(0.9),
+        Volts::new(0.0),
+        Ohms::new(1.0),
+    ));
+    let ad = g.add(AdConverter::new(
+        clock,
+        bits,
+        Volts::new(1.0),
+        Ohms::new(1_000_000.0),
+    ));
+    let mixer = g.add(Matrix::new(clock, bits, 1, 1, vec![gain]));
+    let da = g.add(DaConverter::new(
+        clock,
+        bits,
+        Volts::new(1.0),
+        Ohms::new(150.0),
+    ));
+    g.connect_ideal(src, 0, ad, 0);
+    g.connect_ideal(ad, 0, mixer, 0);
+    g.connect_ideal(mixer, 0, da, 0);
+    g.set_output(da, 0);
+    let mut sched = compile(g, LEN, rate(), 0).expect("valid digital gain chain");
+    let mut out = VoltageBuffer::zeros(LEN, rate());
+    sched.process(&mut out);
+    out.as_slice()[384 * 10..].to_vec()
+}
+
+#[test]
+fn a_digital_over_clips_at_the_da() {
+    // Unity gain: 0.9 of full scale into a 1 V reference is a clean 0.9 V sine.
+    let clean = run_digital_gain(1.0);
+    let fund = tone_amplitude(&clean, 1_000.0, rate());
+    let third = tone_amplitude(&clean, 3_000.0, rate());
+    assert_relative_eq!(fund, 0.9, max_relative = 1e-2);
+    assert!(third / fund < 1e-3, "an in-range tone stays clean");
+
+    // ×4 wants 3.6 V, but the DA has no code above full scale, so the tone clips at 1 V. For a sine
+    // of peak A = 3.6 clipped at 1, with θ = asin(1/3.6) = 0.28146 rad:
+    //   b1 = (2A/π)·(θ + sinθ·cosθ)                          = 1.2566 V
+    //   b3 = (4/π)·[(A/2)·(sin2θ/2 − sin4θ/4) + cos3θ/3]     = 0.3763 V
+    // i.e. a third harmonic 20·log10(0.3763/1.2566) = −10.5 dB below the fundamental: plainly audible.
+    // Clipping at 48 kHz also folds the harmonics near 48 kHz (each ≤ 4/(π·45) = 0.028) onto these
+    // bins, two per bin, hence the 0.06 V tolerance.
+    let over = run_digital_gain(4.0);
+    let fund = tone_amplitude(&over, 1_000.0, rate());
+    let third = tone_amplitude(&over, 3_000.0, rate());
+    assert_relative_eq!(fund, 1.2566, epsilon = 0.06);
+    assert_relative_eq!(third, 0.3763, epsilon = 0.06);
 }
