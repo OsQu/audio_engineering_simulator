@@ -69,14 +69,18 @@ export interface ConfigDescriptor {
   key: string;
   label: string;
   kind: ConfigKind;
+  /** The values a patch may set, inclusive; the build rejects anything outside. */
+  min: number;
+  max: number;
   /** Value the device builds with when the instance leaves this key unset. */
   default: number;
   /** Authored choices for a structural selector; absent for a two-state toggle. */
   options?: ConfigOption[];
 }
 
-/** Suggested control widget for a structural config option. */
-export type ConfigKind = "toggle" | "select";
+/** Suggested control widget for a structural config option. A `count` is a whole-number size the app
+ *  writes for the user (USB channels, DAW tracks), so no faceplate draws a control for it. */
+export type ConfigKind = "toggle" | "select" | "count";
 
 /** One labeled numeric choice for a structural selector. */
 export interface ConfigOption {

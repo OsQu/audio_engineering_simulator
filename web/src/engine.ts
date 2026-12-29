@@ -191,6 +191,10 @@ export interface EngineControl {
 /** Callbacks the host drives as the worklet reports back. */
 export interface EngineHandlers {
   onStatus: (message: string) => void;
+  /** The engine is unusable: it couldn't be built after its node was created, or its processor threw (the
+   *  browser never calls that processor again). `buildRefused` means the worklet failed to build an engine
+   *  from the patch, so another patch may do better. Fired at most once; the caller disposes of it. */
+  onFailure: (reason: string, buildRefused: boolean) => void;
   onHealth: (health: HealthMessage) => void;
   /** Output peak for the master meter (linear, ±1.0 = full scale). */
   onLevel: (peak: number) => void;
@@ -246,6 +250,109 @@ export function healthSummary(h: HealthMessage): string {
   );
 }
 
+type StreamedMessage =
+  | HealthMessage
+  | LevelMessage
+  | ReadoutsMessage
+  | LossesMessage
+  | TransportsMessage
+  | RecordStartedMessage
+  | RecordedMessage
+  | RecordStoppedMessage
+  | PatchAcceptedMessage
+  | PatchRejectedMessage
+  | TopologyAcceptedMessage
+  | TopologyRejectedMessage
+  | TopologyInstalledMessage
+  | DeviceDescriptorMessage;
+
+/** Where each message of a running engine goes. The lifecycle ones are {@link watchEngine}'s. */
+const ROUTES: {
+  [T in StreamedMessage["type"]]: (
+    handlers: EngineHandlers,
+    message: Extract<StreamedMessage, { type: T }>,
+  ) => void;
+} = {
+  health: (h, m) => h.onHealth(m),
+  level: (h, m) => h.onLevel(m.peak),
+  readouts: (h, m) => h.onReadouts?.(m.readings),
+  losses: (h, m) => h.onLosses?.(m.losses),
+  transports: (h, m) => h.onTransports?.(m.states),
+  recordStarted: (h, m) => h.onRecordStarted?.(m.device, m.track, m.header),
+  recorded: (h, m) => h.onRecorded?.(m.device, m.track, m.bytes),
+  recordStopped: (h, m) => h.onRecordStopped?.(m.device, m.track, m.header),
+  patchAccepted: (h, m) => h.onPatchAccepted?.(m.requestId),
+  patchRejected: (h, m) => h.onPatchRejected?.(m.requestId, m.message),
+  topologyAccepted: (h, m) => h.onTopologyAccepted?.(m.transaction, m.derived),
+  topologyRejected: (h, m) => h.onTopologyRejected?.(m.transaction, m.message),
+  topologyInstalled: (h, m) => h.onTopologyInstalled?.(m.transaction),
+  deviceDescriptors: (h, m) => h.onDeviceDescriptors?.(m.deviceDescriptors),
+};
+
+function routeMessage(handlers: EngineHandlers, message: StreamedMessage): void {
+  const route = ROUTES[message.type] as
+    | ((handlers: EngineHandlers, message: StreamedMessage) => void)
+    | undefined;
+  route?.(handlers, message);
+}
+
+/** Follow the node's life: `onReady` once the worklet has built its engine, `handlers.onFailure` at most
+ *  once if it can't or if the processor dies, and everything else to its handler. */
+function watchEngine(
+  node: AudioWorkletNode,
+  handlers: EngineHandlers,
+  expectedProtocolVersion: number,
+  onReady: (ready: ReadyMessage) => void,
+): void {
+  let state: "building" | "ready" | "failed" = "building";
+  const fail = (reason: string, buildRefused = false): void => {
+    if (state === "failed") return;
+    state = "failed";
+    handlers.onStatus(reason);
+    handlers.onFailure(reason, buildRefused);
+  };
+  const mismatch = (ui: number, worklet: number): string =>
+    `topology protocol mismatch: UI ${ui}, worklet ${worklet}`;
+
+  node.onprocessorerror = (e) => fail(e.message || "the audio processor stopped (see the console)");
+  node.port.onmessage = ({ data }: MessageEvent) => {
+    switch (data?.type) {
+      case undefined:
+        return;
+      case "ready": {
+        const actual = (data as ReadyMessage).topologyProtocolVersion;
+        if (!protocolVersionsMatch(actual, expectedProtocolVersion)) {
+          fail(mismatch(expectedProtocolVersion, actual));
+          return;
+        }
+        state = "ready";
+        onReady(data as ReadyMessage);
+        return;
+      }
+      case "error":
+        console.error("worklet error:", data.message, "\n", data.stack);
+        // Before `ready` this is the build failing; after it, one refused message.
+        if (state === "ready") handlers.onStatus(`worklet error: ${data.message}`);
+        else fail(data.message, true);
+        return;
+      case "protocolMismatch": {
+        const { actual, expected } = data as ProtocolMismatchMessage;
+        if (state === "ready") handlers.onStatus(mismatch(actual, expected));
+        else fail(mismatch(actual, expected));
+        return;
+      }
+      default:
+        routeMessage(handlers, data as StreamedMessage);
+    }
+  };
+}
+
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`couldn't load ${url} (HTTP ${response.status})`);
+  return response.arrayBuffer();
+}
+
 /**
  * Bring the engine up in an AudioWorklet from `patch`, wiring the worklet's messages to `handlers`.
  * Resolves once the node is created (audio starts on `ready`); throws on setup failure so the caller
@@ -277,8 +384,8 @@ export async function startEngine(
     await audio.audioWorklet.addModule("/processor.js");
     handlers.onStatus("worklet module loaded — fetching wasm and SoundFont…");
     const [bytes, soundfont] = await Promise.all([
-      fetch("/wasm_bindings_bg.wasm").then((response) => response.arrayBuffer()),
-      fetch("/soundfonts/TimGM6mb.sf2").then((response) => response.arrayBuffer()),
+      fetchBytes("/wasm_bindings_bg.wasm"),
+      fetchBytes("/soundfonts/TimGM6mb.sf2"),
     ]);
 
     // Deliver the wasm bytes *and* the runnable patch at construction; the processor instantiates the
@@ -307,63 +414,10 @@ export async function startEngine(
         : msg,
     );
 
-  node.onprocessorerror = () => {
-    handlers.onStatus("processor error — the worklet crashed (see console)");
-  };
-  node.port.onmessage = (e: MessageEvent) => {
-    const d = e.data;
-    if (d?.type === "ready") {
-      const ready = d as ReadyMessage;
-      if (!protocolVersionsMatch(ready.topologyProtocolVersion, expectedTopologyProtocolVersion)) {
-        handlers.onStatus(
-          `topology protocol mismatch: UI ${expectedTopologyProtocolVersion}, worklet ${ready.topologyProtocolVersion}`,
-        );
-        return;
-      }
-      handlers.onStatus(latencySummary(audio, ready));
-      handlers.onReady(ready, send);
-    } else if (d?.type === "health") {
-      handlers.onHealth(d as HealthMessage);
-    } else if (d?.type === "level") {
-      handlers.onLevel((d as LevelMessage).peak);
-    } else if (d?.type === "readouts") {
-      handlers.onReadouts?.((d as ReadoutsMessage).readings);
-    } else if (d?.type === "losses") {
-      handlers.onLosses?.((d as LossesMessage).losses);
-    } else if (d?.type === "transports") {
-      handlers.onTransports?.((d as TransportsMessage).states);
-    } else if (d?.type === "recordStarted") {
-      const m = d as RecordStartedMessage;
-      handlers.onRecordStarted?.(m.device, m.track, m.header);
-    } else if (d?.type === "recorded") {
-      const m = d as RecordedMessage;
-      handlers.onRecorded?.(m.device, m.track, m.bytes);
-    } else if (d?.type === "recordStopped") {
-      const m = d as RecordStoppedMessage;
-      handlers.onRecordStopped?.(m.device, m.track, m.header);
-    } else if (d?.type === "error") {
-      handlers.onStatus(`worklet error: ${d.message}`);
-      console.error("worklet error:", d.message, "\n", d.stack);
-    } else if (d?.type === "patchAccepted") {
-      handlers.onPatchAccepted?.((d as PatchAcceptedMessage).requestId);
-    } else if (d?.type === "patchRejected") {
-      const m = d as PatchRejectedMessage;
-      handlers.onPatchRejected?.(m.requestId, m.message);
-    } else if (d?.type === "topologyAccepted") {
-      const m = d as TopologyAcceptedMessage;
-      handlers.onTopologyAccepted?.(m.transaction, m.derived);
-    } else if (d?.type === "topologyRejected") {
-      const m = d as TopologyRejectedMessage;
-      handlers.onTopologyRejected?.(m.transaction, m.message);
-    } else if (d?.type === "topologyInstalled") {
-      handlers.onTopologyInstalled?.((d as TopologyInstalledMessage).transaction);
-    } else if (d?.type === "protocolMismatch") {
-      const m = d as ProtocolMismatchMessage;
-      handlers.onStatus(`topology protocol mismatch: UI ${m.actual}, worklet ${m.expected}`);
-    } else if (d?.type === "deviceDescriptors") {
-      handlers.onDeviceDescriptors?.((d as DeviceDescriptorMessage).deviceDescriptors);
-    }
-  };
+  watchEngine(node, handlers, expectedTopologyProtocolVersion, (ready) => {
+    handlers.onStatus(latencySummary(audio, ready));
+    handlers.onReady(ready, send);
+  });
   // A monitor-gain node **outside the simulation**: it scales the final output for comfortable
   // listening (the engine blasts at full scale otherwise) without altering the modeled signal — so the
   // VU meter, which reads the engine's output buffer in the worklet, still shows the true level.

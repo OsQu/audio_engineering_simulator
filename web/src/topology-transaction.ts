@@ -170,12 +170,13 @@ export function dismissRejection(state: TopologyState): TopologyState {
   return state.outcome.kind === "rejected" ? { ...state, outcome: { kind: "idle" } } : state;
 }
 
-/** Invalidate an engine generation so all outstanding replies become stale. */
+/** Invalidate an engine generation so all outstanding replies become stale. A rejection already has its
+ *  reply, so it stays for the user to retry or dismiss. */
 export function invalidateGeneration(state: TopologyState): TopologyState {
   return {
     ...state,
     generation: state.generation + 1,
-    outcome: { kind: "idle" },
+    outcome: state.outcome.kind === "rejected" ? state.outcome : { kind: "idle" },
     accepted: null,
   };
 }

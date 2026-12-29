@@ -1,4 +1,4 @@
-import type { ParamDescriptor } from "../catalog";
+import type { ConfigDescriptor, ParamDescriptor } from "../catalog";
 
 /** 0 dB SPL reference pressure: 20 µPa (the threshold of hearing) — mirrors the engine's `SPL_REF_PA`. */
 const SPL_REF_PA = 20e-6;
@@ -28,6 +28,14 @@ export function formatParam(p: ParamDescriptor, value: number): string {
 export function formatParamRange(p: ParamDescriptor): string {
   const [min, max, def] = [p.min, p.max, p.default].map((v) => formatParam(p, v));
   return `${min} – ${max} · default ${def}`;
+}
+
+/** Format a structural config's value: a selector's option by name, a count as its number, a toggle as
+ *  on/off. */
+export function formatConfig(c: ConfigDescriptor, value: number): string {
+  if (c.kind === "count") return String(Math.round(value));
+  if (c.kind === "select") return c.options?.find((o) => o.value === value)?.label ?? String(value);
+  return value >= 0.5 ? "on" : "off";
 }
 
 /** What a reading is before the engine has sent one (see `readingFor`), and the lowest floor of any unit. */

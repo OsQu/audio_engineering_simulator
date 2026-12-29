@@ -16,7 +16,12 @@
   import type { BenchWatch } from "./scene-store";
   import { isWatched, toggleWatch, watchKey } from "./scene-ops";
   import type { SceneSession } from "./session.svelte";
-  import { fmtReadingWithUnit, formatParam, formatParamRange } from "./widgets/format";
+  import {
+    fmtReadingWithUnit,
+    formatConfig,
+    formatParam,
+    formatParamRange,
+  } from "./widgets/format";
 
   interface Props {
     session: SceneSession;
@@ -110,7 +115,7 @@
         ...base,
         device: desc.name,
         label: c.label,
-        value: session.configValue(w.device, desc, c.key) >= 0.5 ? "on" : "off",
+        value: formatConfig(c, session.configValue(w.device, desc, c.key)),
         detail: "recompiles",
         available: true,
       };

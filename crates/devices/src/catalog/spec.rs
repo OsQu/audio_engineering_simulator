@@ -38,6 +38,15 @@ impl<'a> DeviceConfig<'a> {
             .find(|c| c.key == key)
             .map_or(default, |c| c.value)
     }
+
+    /// The whole-number size set for the `Count` config `count`, held within its authored limits.
+    /// `build_patch` refuses a value outside them; this keeps the node constructors total for a
+    /// caller that only describes a device.
+    pub(super) fn count(&self, count: &ConfigUi) -> u16 {
+        let value = self.get_or(count.key, count.default);
+        let value = if value.is_nan() { count.default } else { value };
+        value.round().clamp(count.min, count.max) as u16
+    }
 }
 
 /// The word length the catalog's digital devices are built at.
@@ -145,6 +154,9 @@ pub(super) struct ConfigUi {
     pub(super) key: &'static str,
     pub(super) label: &'static str,
     pub(super) kind: ConfigKind,
+    /// The values a patch may set, inclusive. `build_patch` rejects anything outside them.
+    pub(super) min: f32,
+    pub(super) max: f32,
     /// Value the device builds with when the instance leaves this key unset — must match what the
     /// node builder passes to [`DeviceConfig::get_or`] for this key.
     pub(super) default: f32,

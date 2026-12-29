@@ -85,8 +85,26 @@ pub struct ConfigDescriptor {
     /// Authored choices for a structural selector. Empty for a toggle.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<ConfigOption>,
+    /// Lowest value a patch may set.
+    pub min: f32,
+    /// Highest value a patch may set.
+    pub max: f32,
     /// Value the device builds with when the instance leaves this key unset.
     pub default: f32,
+}
+
+impl ConfigDescriptor {
+    /// Whether a patch may set this config to `value`: within `min..=max` (so never NaN or infinite),
+    /// and for a selector, exactly one of its authored options.
+    #[must_use]
+    pub fn accepts(&self, value: f32) -> bool {
+        let offered = self.kind != ConfigKind::Select
+            || self
+                .options
+                .iter()
+                .any(|option| option.value.total_cmp(&value).is_eq());
+        offered && (self.min..=self.max).contains(&value)
+    }
 }
 
 /// Suggested control widget for a structural config option.
@@ -97,6 +115,9 @@ pub enum ConfigKind {
     Toggle,
     /// An enumerated structural selection; its authored numeric options ride on the descriptor.
     Select,
+    /// A whole-number size the host writes for the user (a computer's USB channels, its DAW's
+    /// tracks), so no faceplate draws a control for it.
+    Count,
 }
 
 /// One labeled numeric option for a structural [`ConfigKind::Select`].

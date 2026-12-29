@@ -1,12 +1,12 @@
 use engine::{BitDepth, DigitalMeter, Matrix, MultitrackRecorder, SampleRate};
 
 use crate::{
-    Connector, DeviceConfig, ParamKind, PortKind,
+    ConfigKind, Connector, ParamKind, PortKind,
     catalog::{
         descriptor::{FormFactor, MeterGroup, MeterMeasure},
         spec::{
-            BITS, CatalogEntry, GridAxis, GridSpec, InternalEdge, MeasureUi, MeterBank, NodeSpec,
-            PortUi, ReadoutSpec,
+            BITS, CatalogEntry, ConfigUi, GridAxis, GridSpec, InternalEdge, MeasureUi, MeterBank,
+            NodeSpec, PortUi, ReadoutSpec,
         },
     },
 };
@@ -28,33 +28,34 @@ const PEAK_AND_RMS: &[MeasureUi] = &[
     },
 ];
 
-const USB_SENDS: &str = "usb_sends";
-const USB_RETURNS: &str = "usb_returns";
-const TRACK_COUNT: &str = "track_count";
-// Configs are floats.
-const DEFAULT_USB_CHANNELS_CONFIG: f32 = 2.0;
-const DEFAULT_TRACK_COUNT: f32 = 1.0;
+/// The USB **send** lanes the computer records from, written by the host to match the attached
+/// interface. The limits hold any real USB interface, with room to spare.
+const USB_SENDS: ConfigUi = ConfigUi {
+    key: "usb_sends",
+    label: "USB sends",
+    kind: ConfigKind::Count,
+    min: 1.0,
+    max: 32.0,
+    default: 2.0,
+    options: &[],
+};
 
-fn usb_channel_count(cfg: &DeviceConfig) -> (usize, usize) {
-    let sends = cfg
-        .get_or(USB_SENDS, DEFAULT_USB_CHANNELS_CONFIG)
-        .round()
-        .max(1.0) as usize;
+/// The USB **return** lanes the computer plays back on, written by the host like [`USB_SENDS`].
+const USB_RETURNS: ConfigUi = ConfigUi {
+    key: "usb_returns",
+    label: "USB returns",
+    ..USB_SENDS
+};
 
-    let returns = cfg
-        .get_or(USB_RETURNS, DEFAULT_USB_CHANNELS_CONFIG)
-        .round()
-        .max(1.0) as usize;
-
-    (sends, returns)
-}
-
-/// The DAW's track count — a hidden structural config (host-written, like the USB counts), at least 1.
-fn track_count(cfg: &DeviceConfig) -> usize {
-    cfg.get_or(TRACK_COUNT, DEFAULT_TRACK_COUNT)
-        .round()
-        .max(1.0) as usize
-}
+/// The DAW's track count, written by the host from the mixer. Each track costs a pair of file ring
+/// buffers and a crosspoint per return, so the limit bounds the memory and compute one patch can ask for.
+const TRACK_COUNT: ConfigUi = ConfigUi {
+    key: "track_count",
+    label: "Tracks",
+    max: 64.0,
+    default: 1.0,
+    ..USB_SENDS
+};
 
 /// Crossbar routing defaults for the DAW's `n_tracks → m_returns` bus matrix: route **every track →
 /// return 0** (master) at unity, everything else muted (row-major `t·m_returns + j`). So out of the
@@ -72,7 +73,7 @@ fn crossbar_defaults(n_tracks: usize, m_returns: usize) -> Vec<f32> {
 
 // The `computer` — the interface's USB peer, and a minimal **DAW**. A real computer has no channel
 // count of its own; it adapts to whatever the attached interface's driver publishes. So its shape is
-// **config-driven**: hidden `usb_sends` / `usb_returns` keys size the USB bus and `track_count` sizes
+// **config-driven**: host-written `usb_sends` / `usb_returns` keys size the USB bus and `track_count` sizes
 // the DAW's tracks. Unattached it defaults to **2×2** (the built-in sound card) with **1** track.
 //
 // It is a **five-node, lane-bundled chassis** — the channel-strip mixer topology:
@@ -101,37 +102,33 @@ pub(super) const COMPUTER: CatalogEntry = CatalogEntry {
     nodes: &[
         // 0 — send input meters (pre-fader), all N send lanes behind one port.
         NodeSpec::Plain(|cfg| {
-            let (sends, _returns) = usb_channel_count(cfg);
             Box::new(DigitalMeter::new(
                 SampleRate::new(COMPUTER_CLOCK_HZ),
                 BitDepth::new(BITS),
-                sends as u16,
+                cfg.count(&USB_SENDS),
             ))
         }),
         // 1 — the track channels: N sends in → T post-fader channels out.
         NodeSpec::Plain(|cfg| {
-            let (sends, _returns) = usb_channel_count(cfg);
-            let tracks = track_count(cfg);
             Box::new(MultitrackRecorder::new(
                 SampleRate::new(COMPUTER_CLOCK_HZ),
                 BitDepth::new(BITS),
-                sends,
-                tracks,
+                cfg.count(&USB_SENDS).into(),
+                cfg.count(&TRACK_COUNT).into(),
             ))
         }),
         // 2 — per-track after-fader meters.
         NodeSpec::Plain(|cfg| {
-            let tracks = track_count(cfg);
             Box::new(DigitalMeter::new(
                 SampleRate::new(COMPUTER_CLOCK_HZ),
                 BitDepth::new(BITS),
-                tracks as u16,
+                cfg.count(&TRACK_COUNT),
             ))
         }),
         // 3 — the bus crossbar: T track channels → M returns.
         NodeSpec::Plain(|cfg| {
-            let (_sends, returns) = usb_channel_count(cfg);
-            let tracks = track_count(cfg);
+            let tracks = usize::from(cfg.count(&TRACK_COUNT));
+            let returns = usize::from(cfg.count(&USB_RETURNS));
             Box::new(Matrix::new_single_ports(
                 SampleRate::new(COMPUTER_CLOCK_HZ),
                 BitDepth::new(BITS),
@@ -142,11 +139,10 @@ pub(super) const COMPUTER: CatalogEntry = CatalogEntry {
         }),
         // 4 — return / bus meters.
         NodeSpec::Plain(|cfg| {
-            let (_sends, returns) = usb_channel_count(cfg);
             Box::new(DigitalMeter::new(
                 SampleRate::new(COMPUTER_CLOCK_HZ),
                 BitDepth::new(BITS),
-                returns as u16,
+                cfg.count(&USB_RETURNS),
             ))
         }),
     ],
@@ -224,7 +220,7 @@ pub(super) const COMPUTER: CatalogEntry = CatalogEntry {
             per: PEAK_AND_RMS,
         },
     ]),
-    configs: &[],
+    configs: &[USB_SENDS, USB_RETURNS, TRACK_COUNT],
 };
 
 #[cfg(test)]

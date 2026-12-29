@@ -15,7 +15,7 @@ const IFACE: DeviceDescriptor = {
   ],
   ports: [],
   readouts: [{ id: 0, label: "Output", unit: "dBFS" }],
-  configs: [{ key: "inst1", label: "Instrument 1", kind: "toggle", default: 0 }],
+  configs: [{ key: "inst1", label: "Instrument 1", kind: "toggle", min: 0, max: 1, default: 0 }],
 };
 
 const scene = (): Scene => ({

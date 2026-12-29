@@ -85,6 +85,14 @@ describe("topology transactions", () => {
     );
   });
 
+  it("keeps a rejection across generations, so it can still be retried", () => {
+    const first = submitted();
+    const reply = { kind: "rejected", generation: 7, id: 1, message: "bad port" } as const;
+    const next = invalidateGeneration(receive(first.state, reply, 1_100));
+    expect(next).toMatchObject({ generation: 8, outcome: { kind: "rejected" } });
+    expect(submit(next, proposal, 1_200).request).toMatchObject({ generation: 8, id: 2 });
+  });
+
   it("turns an explicit processor failure into unknown and ignores malformed stale correlations", () => {
     const first = submitted();
     const failed = receive(first.state, { kind: "processor-failure", generation: 7, id: 1 }, 1_100);

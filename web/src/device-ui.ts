@@ -39,7 +39,7 @@ import SynthVoice from "./widgets/SynthVoice.svelte";
 
 /** The DAW control seam a `computer`'s mixer surface drives: live transport state + the
  *  per-track model, plus the transport/track commands. Wired to the session by `App`/`Workbench` for the
- *  focused DAW device only; other surfaces leave it unset. `transport`/`tracks`/`sends` are reactive
+ *  focused DAW device only; other surfaces leave it unset. `transport`/`tracks`/… are reactive
  *  reads (getters), so the surface re-renders as the playhead advances and the model changes. */
 export interface DawUi {
   /** Live transport state (playhead + rolling/recording), or undefined before the first tick. */
@@ -48,6 +48,8 @@ export interface DawUi {
   readonly tracks: TrackUi[];
   /** The USB send-lane count — the range of a track's input selector. */
   readonly sends: number;
+  /** The most tracks the DAW can have (the limit in its descriptor). */
+  readonly maxTracks: number;
   /** A track's waveform (thumbnail + sample length), or undefined if it has no take. Display-only. */
   waveform(track: number): TakeWaveform | undefined;
   play(): void;

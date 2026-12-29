@@ -6,11 +6,20 @@ import { makeHandle, resolveConfigWidget } from "../src/device-handle";
 // a hit renders the control, a miss renders a dev-only ⚠ placeholder carrying `problem` (and logs it).
 // The runner is node-only, so the branch is covered here at the resolver rather than by mounting.
 
-const phantom: ConfigDescriptor = { key: "phantom", label: "48V", kind: "toggle", default: 0 };
+const phantom: ConfigDescriptor = {
+  key: "phantom",
+  label: "48V",
+  kind: "toggle",
+  min: 0,
+  max: 1,
+  default: 0,
+};
 const program: ConfigDescriptor = {
   key: "program",
   label: "Program",
   kind: "select",
+  min: 0,
+  max: 0,
   default: 0,
   options: [{ value: 0, label: "Piano" }],
 };
