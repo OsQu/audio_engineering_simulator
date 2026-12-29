@@ -23,6 +23,13 @@ export function formatParam(p: ParamDescriptor, value: number): string {
   return p.unit ? `${text} ${p.unit}` : text;
 }
 
+/** Format a param's range and default in the same unit as its value ("+8.0 dB – +60.0 dB · default
+ *  +8.0 dB"): the descriptor stores gains and pressures as linear numbers, never dB. */
+export function formatParamRange(p: ParamDescriptor): string {
+  const [min, max, def] = [p.min, p.max, p.default].map((v) => formatParam(p, v));
+  return `${min} – ${max} · default ${def}`;
+}
+
 /** Readings at or below this (dB) are treated as silence — the meter floors read −60/−120. */
 export const READING_FLOOR_DB = -55;
 

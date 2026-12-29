@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ParamDescriptor, ParamKind, ParamTaper } from "../src/catalog";
-import { formatParam } from "../src/widgets/format";
+import { formatParam, formatParamRange } from "../src/widgets/format";
 
 // A terse param-descriptor builder — only the fields `formatParam` reads (kind/unit/taper) matter here.
 const param = (unit: string, kind: ParamKind = "knob", taper?: ParamTaper): ParamDescriptor => ({
@@ -37,6 +37,15 @@ describe("formatParam", () => {
     expect(formatParam(param("Hz", "knob", "log"), 220)).toBe("220 Hz");
     expect(formatParam(param("V"), 1.23)).toBe("1.23 V");
     expect(formatParam(param("ms"), 5)).toBe("5 ms");
+  });
+
+  it("formats a range in the value's unit, so linear gains read in dB", () => {
+    // 8 dB = 10^(8/20) = 2.5119 linear; 60 dB = 10^(60/20) = 1000 linear.
+    const gain = { ...param("dB"), min: 2.5119, max: 1000, default: 2.5119 };
+    expect(formatParamRange(gain)).toBe("+8.0 dB – +60.0 dB · default +8.0 dB");
+    expect(formatParamRange({ ...param("V"), max: 1.5, default: 1 })).toBe(
+      "0 V – 1.50 V · default 1 V",
+    );
   });
 
   it("shows a unitless value with no suffix", () => {

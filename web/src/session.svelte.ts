@@ -21,6 +21,7 @@ import {
   healthSummary,
   type NoteSink,
   type ReadyMessage,
+  type SceneDerived,
   startEngine,
   type TransportState,
   wireMidi,
@@ -106,7 +107,7 @@ export class SceneSession {
   // Up-to-date device descriptors built with current configuration
   deviceDescriptors = $state<Record<string, DeviceDescriptor>>({});
   // Signal-path latency in ms (the whole-engine group delay: schedule chain + capture), from the
-  // `ready` message. A single engine scalar — held here so a view (the bench debug header) can show it
+  // `ready` message and refreshed with each accepted scene. A single engine scalar — held here so a view (the bench debug header) can show it
   // without recomputing. The scene view's status line already renders the fuller `latencySummary`.
   latencyMs = $state(0);
 
@@ -298,7 +299,7 @@ export class SceneSession {
   #receiveTopology(
     kind: "accepted" | "rejected",
     transaction: TopologyRequestMetadata,
-    message?: string,
+    { message, derived }: { message?: string; derived?: SceneDerived },
   ): void {
     this.topology = receive(
       this.topology,
@@ -322,6 +323,13 @@ export class SceneSession {
     }
     const edit = accepted.request.delta.payload as (scene: Scene) => void;
     edit(this.scene);
+    // Adopt the engine's view of the new scene in the same step: device ids are reused across scenes
+    // (the bench's `dev`), so the outgoing descriptors would describe the wrong device.
+    if (derived) {
+      this.deviceDescriptors = derived.deviceDescriptors;
+      this.losses = derived.losses;
+      this.latencyMs = derived.signalPathLatencyMs;
+    }
     this.topology = clearAccepted(this.topology);
     this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
     this.status = `accepted ${accepted.request.label}; installing…`;
@@ -603,14 +611,14 @@ export class SceneSession {
           },
           onDeviceDescriptors: (deviceDescriptors) => {
             this.deviceDescriptors = deviceDescriptors;
-            // The per-instance descriptors land only once a hot-swap installs, after the accept-time
-            // seed above — a config change that grows a device's params (the computer's crossbar)
-            // needs this reseed so the new params have values. Saved values win, so it's idempotent.
+            // Re-sent when a hot-swap installs. Acceptance already seeded from the same descriptors;
+            // saved values win, so reseeding is idempotent.
             this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
           },
-          onTopologyAccepted: (transaction) => this.#receiveTopology("accepted", transaction),
+          onTopologyAccepted: (transaction, derived) =>
+            this.#receiveTopology("accepted", transaction, { derived }),
           onTopologyRejected: (transaction, message) =>
-            this.#receiveTopology("rejected", transaction, message),
+            this.#receiveTopology("rejected", transaction, { message }),
           onTopologyInstalled: () => {
             this.applyTrackState();
             this.#refreshAllWaveforms();
