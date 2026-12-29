@@ -14,8 +14,9 @@ import { assertSceneBody, SceneFormatError } from "./scene-parse";
 import type { Room, Vec3, Wall } from "./spatial";
 import studioSpaces from "./studio-spaces.json";
 
-/** Bump when a saved scene can no longer load correctly. An old save is then reported and replaced by the
- *  default scene, but stays stored until the user saves. */
+/** Bump when a saved scene can no longer load correctly. That includes a param or port id that comes to mean
+ *  something else (test/saved-ids.test.ts). An old save is then reported and replaced by the default scene,
+ *  but stays stored until the user saves. */
 export const SCHEMA_VERSION = 18;
 
 /** A space (room) in the studio — a UI grouping over the one engine graph (the engine never knows

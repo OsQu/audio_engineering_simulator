@@ -1,11 +1,11 @@
-// Hand-written TS mirror of the Rust patch IR (crates/wasm-bindings/src/scene.rs).
+// Hand-written TS mirror of the Rust patch IR (crates/devices/src/scene.rs).
 //
 // A *scene* (the whole studio, owned + persisted by this UI as versioned JSON) projects
 // down to a runnable `Patch` — the engine-facing subset: devices, their param values, the
 // connections, and the output tap. The UI posts a `Patch` to the worklet, where Rust deserializes it
 // (serde-wasm-bindgen) to build the graph. These interfaces are the wire contract; the Rust structs
 // carry `#[serde(rename_all = "camelCase")]`, so the field names here must match exactly. Keep the two
-// in sync (a `wire_format_is_camel_case` test on the Rust side guards the casing).
+// in sync (test/engine-contract.test.ts checks these types against a patch Rust serialized).
 
 /** A runnable patch: devices, the connections between them, and the output tap to render. */
 export interface Patch {
