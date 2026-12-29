@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { planPlaybackFeed } from "../src/daw";
+import { describe, expect, it, vi } from "vitest";
+import { DawController, planPlaybackFeed } from "../src/daw";
+import type { ControlMessage } from "../src/engine";
+import { StorageClient, type StorageWorker } from "../src/storage-client";
+import type { StorageRequest } from "../src/storage-protocol";
 
 describe("planPlaybackFeed", () => {
   // Small chunk/highwater so the arithmetic is easy to read: feed 4-byte chunks up to 8 bytes ahead.
@@ -56,5 +59,262 @@ describe("planPlaybackFeed", () => {
     const plan = planPlaybackFeed(10, 10, 10, 0, CHUNK, HIGH);
     expect(plan.chunks).toEqual([]);
     expect(plan.cursor).toBe(10);
+  });
+});
+
+/** A storage worker that holds each `load` until the test releases it. */
+class HeldWorker implements StorageWorker {
+  onmessage: StorageWorker["onmessage"] = null;
+  requests: StorageRequest[] = [];
+  takes = new Map<string, Uint8Array>();
+  failing = new Set<string>();
+
+  postMessage(msg: StorageRequest): void {
+    this.requests.push(msg);
+  }
+
+  /** Answer every load asked for so far, then let the controller act on the answers. */
+  async finishLoads(): Promise<void> {
+    for (const msg of this.requests.splice(0)) {
+      if (msg.cmd !== "load") continue;
+      const key = `${msg.deviceId}:${msg.track}`;
+      const data = this.failing.has(key)
+        ? ({ id: msg.id, ok: false, error: "locked" } as const)
+        : ({ id: msg.id, ok: true, pcm: this.takes.get(key) ?? new Uint8Array(0) } as const);
+      this.onmessage?.({ data } as Parameters<NonNullable<StorageWorker["onmessage"]>>[0]);
+    }
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+const HIGHWATER_FRAMES = 4096; // 16 KiB of mono f32
+
+/** `frames` samples whose value is their own index, so any slip shows up as a wrong number. */
+function ramp(frames: number): Uint8Array {
+  return new Uint8Array(Float32Array.from({ length: frames }, (_, i) => i).buffer);
+}
+
+/** A stand-in for the engine's side of the message contract: rings, playhead and seek echo. */
+class FakeEngine {
+  sent: ControlMessage[] = [];
+  #rings = new Map<string, number[]>();
+  #rolling = new Set<string>();
+  #playhead = new Map<string, number>();
+  #cue = new Map<string, number>();
+
+  receive = (msg: ControlMessage): void => {
+    this.sent.push(msg);
+    if (msg.type === "transport" && msg.action === "play") this.#rolling.add(msg.device);
+    if (msg.type === "transport" && msg.action === "stop") {
+      this.#rolling.delete(msg.device);
+      this.#clear(msg.device);
+    }
+    if (msg.type === "seek") {
+      this.#clear(msg.device);
+      this.#playhead.set(msg.device, msg.pos);
+      this.#cue.set(msg.device, msg.cue);
+      for (const { track, bytes } of msg.preroll) this.#feed(msg.device, track, bytes);
+    }
+    if (msg.type === "feedPlayback") this.#feed(msg.device, msg.track, msg.bytes);
+  };
+
+  #clear(device: string): void {
+    for (const [key, ring] of this.#rings) if (key.startsWith(`${device}:`)) ring.length = 0;
+  }
+
+  #feed(device: string, track: number, bytes: Uint8Array): void {
+    const key = `${device}:${track}`;
+    const ring = this.#rings.get(key) ?? [];
+    for (const v of new Float32Array(bytes.slice().buffer)) ring.push(v);
+    expect(ring.length * 4).toBeLessThanOrEqual(1 << 15); // the engine would drop the chunk
+    this.#rings.set(key, ring);
+  }
+
+  isRolling(device: string): boolean {
+    return this.#rolling.has(device);
+  }
+
+  /** Render `frames` of one track; an empty ring plays silence. */
+  render(device: string, track: number, frames: number): number[] {
+    if (!this.isRolling(device)) return new Array(frames).fill(0);
+    this.#playhead.set(device, (this.#playhead.get(device) ?? 0) + frames);
+    const got = this.#rings.get(`${device}:${track}`)?.splice(0, frames) ?? [];
+    return [...got, ...new Array(frames - got.length).fill(0)];
+  }
+
+  report(device: string): [string, number, number] {
+    return [device, this.#playhead.get(device) ?? 0, this.#cue.get(device) ?? 0];
+  }
+}
+
+function rig(takes: Record<string, Uint8Array>) {
+  const worker = new HeldWorker();
+  worker.takes = new Map(Object.entries(takes));
+  const engine = new FakeEngine();
+  const daw = new DawController(engine.receive, new StorageClient(worker));
+  return { worker, engine, daw };
+}
+
+describe("DawController playback", () => {
+  it("rolls only once the takes are loaded, and starts on their first sample", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(100), "a:1": ramp(50) });
+    void daw.play("a", [0, 1, 2]);
+    expect(engine.sent).toEqual([]);
+    await worker.finishLoads();
+    expect(engine.isRolling("a")).toBe(true);
+    expect(engine.render("a", 0, 3)).toEqual([0, 1, 2]);
+    expect(engine.render("a", 1, 3)).toEqual([0, 1, 2]);
+  });
+
+  it("plays a long take without a gap, topped up from transport reports", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(20_000) });
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    const heard: number[] = [];
+    while (heard.length < 20_000) {
+      heard.push(...engine.render("a", 0, 1000));
+      daw.pump(...engine.report("a"));
+    }
+    expect(heard).toEqual(Array.from({ length: 20_000 }, (_, i) => i));
+  });
+
+  it("starts from the top again after play, stop, play", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(20_000) });
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    engine.render("a", 0, 1000);
+    daw.pump(...engine.report("a"));
+    daw.stop("a");
+    expect(engine.isRolling("a")).toBe(false);
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    expect(engine.render("a", 0, 3)).toEqual([0, 1, 2]);
+  });
+
+  it("starts at the playhead after a seek while stopped", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(1000), "a:1": ramp(10) });
+    daw.seek("a", 500);
+    void daw.play("a", [0, 1]);
+    await worker.finishLoads();
+    expect(engine.render("a", 0, 3)).toEqual([500, 501, 502]);
+    expect(engine.render("a", 1, 3)).toEqual([0, 0, 0]); // the playhead is past this take
+  });
+
+  it("plays on from the new position after a seek while rolling, even past a fully fed take", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(1000) });
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    engine.render("a", 0, 2000);
+    daw.pump(...engine.report("a"));
+    daw.seek("a", 10);
+    expect(engine.isRolling("a")).toBe(true);
+    expect(engine.render("a", 0, 3)).toEqual([10, 11, 12]);
+  });
+
+  it("ignores a transport report posted before the seek", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(40_000) });
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    for (let i = 0; i < 20; i++) {
+      engine.render("a", 0, 1000);
+      daw.pump(...engine.report("a"));
+    }
+    const stale = engine.report("a"); // playhead 20 000
+    daw.seek("a", 0);
+    const before = engine.sent.length;
+    daw.pump(...stale);
+    expect(engine.sent.length).toBe(before);
+    expect(engine.render("a", 0, 2)).toEqual([0, 1]);
+  });
+
+  it("feeds nothing and never rolls when stopped during the load", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(100) });
+    void daw.play("a", [0]);
+    daw.stop("a");
+    const before = engine.sent.length;
+    await worker.finishLoads();
+    daw.pump(...engine.report("a"));
+    expect(engine.sent.length).toBe(before);
+    expect(engine.isRolling("a")).toBe(false);
+  });
+
+  it("starts once when stopped and played again during the load", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(100) });
+    void daw.play("a", [0]);
+    daw.stop("a");
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    const plays = engine.sent.filter((m) => m.type === "transport" && m.action === "play");
+    expect(plays).toHaveLength(1);
+    expect(engine.render("a", 0, 2)).toEqual([0, 1]);
+  });
+
+  it("uses the latest position when seeked during the load", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(100) });
+    void daw.play("a", [0]);
+    daw.seek("a", 40);
+    await worker.finishLoads();
+    expect(engine.render("a", 0, 2)).toEqual([40, 41]);
+  });
+
+  it("leaves another computer playing when one stops", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(20_000), "b:0": ramp(20_000) });
+    void daw.play("a", [0]);
+    void daw.play("b", [0]);
+    await worker.finishLoads();
+    daw.stop("a");
+    engine.render("b", 0, HIGHWATER_FRAMES);
+    daw.pump(...engine.report("b"));
+    expect(engine.render("b", 0, 2)).toEqual([HIGHWATER_FRAMES, HIGHWATER_FRAMES + 1]);
+  });
+
+  it("leaves running playback alone when play is pressed again (punching in)", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(1000) });
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    engine.render("a", 0, 100);
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    expect(engine.render("a", 0, 2)).toEqual([100, 101]);
+  });
+
+  it("still rolls when a take can't be read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { worker, engine, daw } = rig({ "a:1": ramp(10) });
+    worker.failing.add("a:0");
+    void daw.play("a", [0, 1]);
+    await worker.finishLoads();
+    expect(engine.render("a", 1, 2)).toEqual([0, 1]);
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
+  });
+
+  it("can play again after a scene swap replaced a rolling recorder", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(1000) });
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    engine.render("a", 0, 100);
+    daw.recordersReplaced();
+    void daw.play("a", [0]);
+    await worker.finishLoads();
+    expect(engine.render("a", 0, 2)).toEqual([0, 1]);
+  });
+
+  it("sends nothing after dispose, even when a load lands later", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(10) });
+    void daw.play("a", [0]);
+    daw.dispose();
+    await worker.finishLoads();
+    expect(engine.sent).toEqual([]);
+  });
+});
+
+describe("DawController recording", () => {
+  it("relays a take to storage in order, without waiting for the file to open", async () => {
+    const { worker, daw } = rig({});
+    daw.recordStarted("a", 0, new Uint8Array(44));
+    daw.recorded("a", 0, ramp(1));
+    void daw.recordStopped("a", 0, new Uint8Array(44));
+    expect(worker.requests.map((r) => r.cmd)).toEqual(["begin", "append", "finish"]);
   });
 });
