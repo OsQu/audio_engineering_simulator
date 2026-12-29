@@ -500,8 +500,9 @@
   // over scene-ops — addDevice/removeDevice hot-swap, the rack ops don't.
   function addDevice(typeId: string): void {
     const ctx = layout();
+    const id = sceneOps.newDeviceId(typeId);
     session.proposeTopology(`add ${typeId}`, (candidate) =>
-      sceneOps.addDevice({ ...ctx, scene: candidate }, placedItems, typeId),
+      sceneOps.addDevice({ ...ctx, scene: candidate }, placedItems, typeId, id),
     );
   }
   function removeDevice(id: string): void {

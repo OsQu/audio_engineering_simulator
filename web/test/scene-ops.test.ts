@@ -13,6 +13,7 @@ import {
   disconnect,
   enumerateComputerUsb,
   moveDeviceToSpace,
+  newDeviceId,
   removeDevice,
   removeRack,
   resizeTracks,
@@ -24,6 +25,7 @@ import {
 } from "../src/scene-ops";
 import type { Placement, Rack, Scene } from "../src/scene-store";
 import type { Room, Wall } from "../src/spatial";
+import { takeFileName } from "../src/take-store";
 
 const ROOM: Room = { width: 4000, depth: 3000, height: 1400 };
 
@@ -406,25 +408,43 @@ describe("removeDevice", () => {
     expect(scene.ui.bench.amp2).toBeUndefined();
     expect(scene.ui.bench.amp1).toEqual({ x: 1, y: 2 }); // survivor untouched
   });
+
+  it("drops the device's tracks, moved portal chips and pinned watches, keeping other devices'", () => {
+    const scene = makeScene({
+      devices: [
+        { id: "pc", typeId: "computer" },
+        { id: "pc2", typeId: "computer" },
+        { id: "spk", typeId: "amp" },
+      ],
+      output: { device: "spk", port: 0 },
+    });
+    const track = { input: 0, armed: true, monitoring: false, level: 2 };
+    scene.ui.tracks = { pc: [track], pc2: [track] };
+    scene.ui.portals = {
+      "pc:0->spk:0|from": { dx: 1, dy: 1 },
+      "spk:0->pc:0|to": { dx: 2, dy: 2 },
+      "pc2:0->spk:0|from": { dx: 3, dy: 3 },
+    };
+    scene.ui.benchWatch = [
+      { device: "pc", kind: "param", id: "0" },
+      { device: "pc2", kind: "param", id: "0" },
+    ];
+    removeDevice(scene, "pc");
+    expect(scene.ui.tracks).toEqual({ pc2: [track] });
+    expect(scene.ui.portals).toEqual({ "pc2:0->spk:0|from": { dx: 3, dy: 3 } });
+    expect(scene.ui.benchWatch).toEqual([{ device: "pc2", kind: "param", id: "0" }]);
+  });
 });
 
 describe("addBenchDevice", () => {
-  it("appends an unwired instance and returns a unique id", () => {
+  it("appends an unwired instance under the given id", () => {
     const scene = makeScene({ devices: [{ id: "dev", typeId: "amp" }] });
-    const id = addBenchDevice(scene, "amp");
-    expect(id).toBe("amp-1");
-    expect(scene.patch.devices).toContainEqual({ id: "amp-1", typeId: "amp" });
+    addBenchDevice(scene, "amp", "amp-x");
+    expect(scene.patch.devices).toEqual([
+      { id: "dev", typeId: "amp" },
+      { id: "amp-x", typeId: "amp" },
+    ]);
     expect(scene.patch.connections).toEqual([]); // unwired
-  });
-
-  it("bumps the suffix past an existing same-type instance", () => {
-    const scene = makeScene({
-      devices: [
-        { id: "amp-1", typeId: "amp" },
-        { id: "amp-2", typeId: "amp" },
-      ],
-    });
-    expect(addBenchDevice(scene, "amp")).toBe("amp-3");
   });
 });
 
@@ -539,13 +559,20 @@ describe("space + flip furniture", () => {
 });
 
 describe("addDevice", () => {
-  it("adds a uniquely-id'd instance with a placement in the current space", () => {
-    const scene = makeScene({ devices: [{ id: "amp-1", typeId: "amp" }] });
-    addDevice(ctxOf(scene), [], "amp");
-    // amp-1 exists ⇒ next free id is amp-2
-    expect(scene.patch.devices.map((d) => d.id)).toEqual(["amp-1", "amp-2"]);
-    expect(scene.ui.placements["amp-2"].space).toBe("s1");
-    expect(scene.ui.placements["amp-2"].facing).toBe("front");
+  it("adds the instance with a placement in the current space", () => {
+    const scene = makeScene({ devices: [{ id: "amp-a", typeId: "amp" }] });
+    addDevice(ctxOf(scene), [], "amp", "amp-b");
+    expect(scene.patch.devices.map((d) => d.id)).toEqual(["amp-a", "amp-b"]);
+    expect(scene.ui.placements["amp-b"].space).toBe("s1");
+    expect(scene.ui.placements["amp-b"].facing).toBe("front");
+  });
+});
+
+describe("newDeviceId", () => {
+  it("never repeats, so a new computer doesn't pick up a removed one's takes", () => {
+    const ids = Array.from({ length: 100 }, () => newDeviceId("computer"));
+    expect(new Set(ids.map((id) => takeFileName(id, 0))).size).toBe(100);
+    for (const id of ids) expect(id).toMatch(/^computer-[0-9a-z]+$/);
   });
 });
 

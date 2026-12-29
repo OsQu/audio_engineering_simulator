@@ -11,7 +11,7 @@
   import { wireKeyboardInput } from "./keyboard-input.svelte";
   import { PatchController } from "./patch-controller.svelte";
   import { resolveEffectivePlacement, type PlacementPreview } from "./effective-placement";
-  import { addBenchDevice, eventsInputDriven, removeDevice } from "./scene-ops";
+  import { addBenchDevice, eventsInputDriven, newDeviceId, removeDevice } from "./scene-ops";
   import { SceneSession } from "./session.svelte";
   import { footprint } from "./spatial";
   import { decodeScene, encodeScene } from "./url-scene";
@@ -169,7 +169,8 @@
   // instance to the stack; remove drops it (never the DUT — the bench is about it — and `removeDevice`
   // itself guards the monitored tap). Both change the runnable patch, so both hot-swap.
   function addDevice(typeId: string): void {
-    session.proposeTopology(`add ${typeId}`, (scene) => addBenchDevice(scene, typeId));
+    const id = newDeviceId(typeId);
+    session.proposeTopology(`add ${typeId}`, (scene) => addBenchDevice(scene, typeId, id));
   }
   function removeBenchDevice(id: string): void {
     if (id === BENCH_DEVICE) return;

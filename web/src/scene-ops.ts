@@ -318,13 +318,24 @@ export function unmount(scene: Scene, catalog: DeviceDescriptor[], id: string): 
   return eject(scene, catalog, { kind: "device", deviceId: id });
 }
 
-// Add gear from the catalog: a new instance placed free-standing on the wall in view (just past the
-// existing gear). Its ports read silence until patched. **Caller must hot-swap.**
-export function addDevice(ctx: LayoutCtx, placedItems: PlacedItem[], typeId: string): void {
+// A fresh instance id for a device of `typeId`, never used before: recorded takes are stored under the
+// device id and outlive both the device and the scene, so a reused id would hand a new computer an old
+// one's recordings. Mint it **once, outside the topology edit** — the edit runs again on acceptance and
+// must add the same device the engine compiled.
+export function newDeviceId(typeId: string): string {
+  const [a, b] = crypto.getRandomValues(new Uint32Array(2));
+  return `${typeId}-${a.toString(36)}${b.toString(36)}`;
+}
+
+// Add gear from the catalog: a new instance (`id` from `newDeviceId`) placed free-standing on the wall in
+// view, just past the existing gear. Its ports read silence until patched. **Caller must hot-swap.**
+export function addDevice(
+  ctx: LayoutCtx,
+  placedItems: PlacedItem[],
+  typeId: string,
+  id: string,
+): void {
   const rightX = placedItems.reduce((m, it) => Math.max(m, it.rect.x + it.rect.width), 0);
-  let n = 1;
-  while (ctx.scene.patch.devices.some((d) => d.id === `${typeId}-${n}`)) n++;
-  const id = `${typeId}-${n}`;
   const desc = descriptorFor(ctx.catalog, typeId);
   const size = desc ? footprint(desc.formFactor) : { width: 0, height: 0, depth: 0 };
   const { wall, position } = wallSpawn(ctx, size, rightX + 60);
@@ -332,30 +343,34 @@ export function addDevice(ctx: LayoutCtx, placedItems: PlacedItem[], typeId: str
   ctx.scene.ui.placements[id] = { space: ctx.space, wall, position, facing: "front" };
 }
 
-// Add a catalog device to the **workbench** bench: a new instance appended to the flat stack (source →
-// DUT → monitor → …added gear), unwired, reading silence until patched. Unlike the scene view's
-// `addDevice`, a bench device gets no wall/rack placement — the bench is one flat layout, so its offset
-// and facing live lazily in `scene.ui.bench` (created on first drag/flip) and it just appends to the
-// stack. **Caller must hot-swap.** Returns the new instance id.
-export function addBenchDevice(scene: Scene, typeId: string): string {
-  let n = 1;
-  while (scene.patch.devices.some((d) => d.id === `${typeId}-${n}`)) n++;
-  const id = `${typeId}-${n}`;
+// Add a catalog device to the **workbench** bench: a new instance (`id` from `newDeviceId`) appended to
+// the flat stack (source → DUT → monitor → …added gear), unwired, reading silence until patched. Unlike
+// the scene view's `addDevice`, a bench device gets no wall/rack placement — the bench is one flat layout,
+// so its offset and facing live lazily in `scene.ui.bench` (created on first drag/flip) and it just appends
+// to the stack. **Caller must hot-swap.**
+export function addBenchDevice(scene: Scene, typeId: string, id: string): void {
   scene.patch.devices.push({ id, typeId });
-  return id;
 }
 
 // Remove a device (never the output tap, which would invalidate the patch): drop it from the patch, its
-// connections, its placement, and any bench offset. Anything it fed now reads silence. **Caller must
-// hot-swap.**
+// connections, and everything the UI keeps for it — placement, bench offset, track settings, moved portal
+// chips and pinned watches. Its recorded takes stay on disk. Anything it fed now reads silence. **Caller
+// must hot-swap.**
 export function removeDevice(scene: Scene, id: string): void {
   if (scene.patch.output.device === id) return;
   scene.patch.devices = scene.patch.devices.filter((d) => d.id !== id);
   scene.patch.connections = scene.patch.connections.filter(
     (c) => c.from.device !== id && c.to.device !== id,
   );
-  delete scene.ui.placements[id];
-  if (scene.ui.bench) delete scene.ui.bench[id];
+  const { ui } = scene;
+  delete ui.placements[id];
+  delete ui.bench?.[id];
+  delete ui.tracks?.[id];
+  if (ui.benchWatch) ui.benchWatch = ui.benchWatch.filter((w) => w.device !== id);
+  // Portal offsets are keyed by connection (`connKey`), and outlive a cable that was unplugged earlier.
+  for (const key of Object.keys(ui.portals ?? {})) {
+    if (key.startsWith(`${id}:`) || key.includes(`->${id}:`)) delete ui.portals[key];
+  }
 }
 
 // Add a rack — purely UI furniture (the engine has no racks), so no hot-swap.
