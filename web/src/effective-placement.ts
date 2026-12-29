@@ -45,10 +45,10 @@ export type PlacementPreview =
   | { kind: "workbench"; deviceId: string; x: number; y: number };
 
 /** The side a placed device shows: its rack's while mounted (the stored facing is stale then), else its
- *  own. A device leaving a rack keeps this side. */
-export function placementFacing(scene: Scene, placement: Placement): DeviceFacing {
-  const rack = scene.ui.racks.find((candidate) => candidate.id === placement.rack?.id);
-  return rack?.facing ?? placement.facing;
+ *  own ("front" without a placement). A device leaving a rack keeps this side. */
+export function placementFacing(scene: Scene, placement: Placement | undefined): DeviceFacing {
+  const rack = scene.ui.racks.find((candidate) => candidate.id === placement?.rack?.id);
+  return rack?.facing ?? placement?.facing ?? "front";
 }
 
 export function resolveEffectivePlacement(
@@ -72,8 +72,7 @@ export function resolveEffectivePlacement(
   }
   if (preview?.kind === "studio-free" && preview.deviceId === deviceId) {
     const room = scene.ui.spaces.find((space) => space.id === preview.space)?.room;
-    const stored = scene.ui.placements[deviceId];
-    const facing = stored ? placementFacing(scene, stored) : "front";
+    const facing = placementFacing(scene, scene.ui.placements[deviceId]);
     return room
       ? {
           kind: "studio-free",
