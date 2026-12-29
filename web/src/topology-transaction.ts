@@ -165,6 +165,11 @@ export function clearAccepted(state: TopologyState): TopologyState {
   return state.accepted ? { ...state, accepted: null } : state;
 }
 
+/** Give up on a rejected edit: the scene never had it, so the channel simply goes idle. */
+export function dismissRejection(state: TopologyState): TopologyState {
+  return state.outcome.kind === "rejected" ? { ...state, outcome: { kind: "idle" } } : state;
+}
+
 /** Invalidate an engine generation so all outstanding replies become stale. */
 export function invalidateGeneration(state: TopologyState): TopologyState {
   return {

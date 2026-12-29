@@ -9,6 +9,7 @@
 // whose engine it hot-swaps after each committing edit. Each face slot registers its own geometry through
 // the `GeometryRegistrar` methods.
 
+import { untrack } from "svelte";
 import type { CableType } from "./catalog";
 import type { ConnectVerdict } from "./connections";
 import type { GeometryRegistrar } from "./face-geometry";
@@ -37,6 +38,9 @@ export interface PatchStage {
   pick: (client: { x: number; y: number }, pointerType: PointerKind) => SocketPick;
 }
 
+const CONNECT = "connect cable";
+
+/** Construct it while a view root initialises: it holds an effect for that component's lifetime. */
 export class PatchController implements GeometryRegistrar {
   #session: SceneSession;
 
@@ -52,9 +56,20 @@ export class PatchController implements GeometryRegistrar {
   // The stage the arbiter-driven gesture picks on, and the session of the gesture in flight.
   #stage: PatchStage | null = null;
   #gesture: PointerSession | null = null;
+  // Counts fresh picks, so a late engine verdict can tell whether its cable is still the user's latest.
+  #pick = 0;
+  /** The held cable is one that couldn't be connected: the engine was busy, or rejected it. */
+  failedPickHeld = $state(false);
 
   constructor(session: SceneSession) {
     this.#session = session;
+    // An accepted edit can remove the device a held cable starts from, and the cable goes with it.
+    $effect(() => {
+      const source = this.dragCable?.source;
+      if (!source) return;
+      const key = patching.jackKeyOf(source);
+      if (!patching.endpointFromJackKey(session.descriptorOf, key)) untrack(() => this.cancel());
+    });
   }
 
   // GeometryRegistrar — the face slots' `faceGeometry` action drives these.
@@ -104,14 +119,18 @@ export class PatchController implements GeometryRegistrar {
       const next = patching.pointerDown(null, hit).state;
       if (!next) return;
       this.dragCable = next;
+      this.#pick++;
+      this.failedPickHeld = false;
     }
     this.#gesture = beginPointerSession(root, e, {
       move: (ev) => this.#track(ev),
       release: (ev, moved) => {
         this.#gesture = null;
-        const res = patching.pointerUp(this.dragCable, this.#hitAt(ev), !moved, this.#patchDeps());
-        if (res.commit) this.commitCable(res.commit);
-        this.dragCable = res.state;
+        const held = this.dragCable;
+        const hit = this.#hitAt(ev);
+        const res = patching.pointerUp(held, hit, !moved, this.#patchDeps());
+        this.#setHeld(res.state);
+        if (res.commit && held && hit) this.#connect(res.commit, held, hit.key);
       },
       cancel: () => {
         this.#gesture = null;
@@ -140,19 +159,43 @@ export class PatchController implements GeometryRegistrar {
     );
   }
 
+  #setHeld(state: PatchState): void {
+    this.dragCable = state;
+    if (!state) this.failedPickHeld = false;
+  }
+
   // Cancel an in-progress patch (drag or pending) — Esc, or the cross-view banner's Cancel button.
   cancel(): void {
     this.#gesture?.cancel();
-    this.dragCable = patching.cancel();
+    this.#setHeld(patching.cancel());
   }
 
   // The Rust compiler decides whether a cable is schedulable; its edit is applied only after acceptance.
-  commitCable(v: ConnectVerdict): void {
+  // A cable that can't be submitted, or that the engine rejects, goes back into the user's hand with the
+  // reason, unless they have picked up another one since.
+  #connect(v: ConnectVerdict, held: NonNullable<PatchState>, target: string): void {
     if (!v.ok) return;
-    this.#session.proposeTopology("connect cable", (scene) => {
-      sceneOps.commitCable(scene, this.#session.descriptorOf, this.#session.cables, v);
-      sceneOps.enumerateComputerUsb(scene, this.#session.descriptorOf, v.connection);
-    });
+    const pick = this.#pick;
+    const holdAgain = (reason: string): void => {
+      if (this.#pick !== pick || this.dragCable) return;
+      this.dragCable = patching.hold(held, { key: target, reason });
+      this.failedPickHeld = true;
+    };
+    const submitted = this.#session.proposeTopology(
+      CONNECT,
+      (scene) => {
+        sceneOps.commitCable(scene, this.#session.descriptorOf, this.#session.cables, v);
+        sceneOps.enumerateComputerUsb(scene, this.#session.descriptorOf, v.connection);
+      },
+      (result) => {
+        if (result.kind === "rejected") return holdAgain(result.message);
+        if (this.#pick !== pick) return;
+        // A retry can connect the cable while it is held again, or after another attempt was refused.
+        this.#setHeld(null);
+        if (this.#session.editFailure?.label === CONNECT) this.#session.dismissFailure();
+      },
+    );
+    if (!submitted) holdAgain(this.#session.editFailure?.reason ?? "the engine is busy");
   }
 
   // Remove a connection, then hot-swap. Unplugging a USB link from a computer re-enumerates it back to

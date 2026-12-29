@@ -11,6 +11,8 @@
   // svelte-ignore state_referenced_locally
   const fixture = browserFixture(fixtureId);
   const session = fixture ? new TestSceneSession(fixture) : undefined;
+  // Specs switch the fake engine's mode through this handle.
+  Object.assign(window, { fixtureSession: session });
 </script>
 
 {#if fixture && session}
