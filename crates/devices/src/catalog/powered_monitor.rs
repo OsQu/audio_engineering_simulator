@@ -4,7 +4,7 @@ use engine::{InputZ, Ohms, PoweredMonitor};
 
 /// A powered monitor — the catalog face of `engine::PoweredMonitor`, the **output-side mirror** of a
 /// microphone. It takes a line-level drive voltage and **radiates it as sound pressure**
-/// (`pressure = drive_volts × sensitivity × volume`, ~1 Pa/V ⇒ 1 V ≈ 94 dB SPL at unity), so a device
+/// (`pressure = drive_volts × sensitivity × volume`, ~1 Pa/V ⇒ 1 V RMS ≈ 94 dB SPL at unity), so a device
 /// can now be **mic'd**: patch its Air output into a mic capsule over the ideal-air acoustic edge.
 /// Distinct from the `speaker` terminus above — that one stays in volts (the voltage-capture tap).
 /// Wire `mic → preamp → monitor → air → mic` and raise the gain to hear howlround emerge: the
@@ -18,7 +18,7 @@ pub(super) const POWERED_MONITOR: CatalogEntry = CatalogEntry {
         height_mm: 170.0,
         depth_mm: 150.0,
     },
-    // ~1 Pa/V (the calibration anchor: 1 V ⇒ 1 Pa ≈ 94 dB SPL at unity volume), on a bridging line
+    // ~1 Pa/V (the calibration anchor: 1 V RMS ⇒ 1 Pa RMS ≈ 94 dB SPL at unity volume), on a bridging line
     // input so it doesn't load its source (like the speaker terminus — we model no amplifier power).
     nodes: &[NodeSpec::Plain(|_cfg| {
         Box::new(PoweredMonitor::new(1.0, InputZ::new(Ohms::new(10_000.0))))

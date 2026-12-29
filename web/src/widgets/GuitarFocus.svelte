@@ -2,11 +2,16 @@
   // A reusable instrument focus surface: the same structural preset selector as the physical face plus
   // the real two-octave keybed. App/Workbench already route QWERTY and Web MIDI to the topmost focused
   // device; the disabled state preserves the established rule that a cable-driven MIDI input is inert.
+  // It publishes the `DeviceHandle` itself (no `Chassis` bezel here) so the bound selector works.
+  import { untrack } from "svelte";
+  import { makeHandle, setDeviceHandle } from "../device-handle";
   import type { DeviceUiProps } from "../device-ui";
   import ConfigSelect from "./ConfigSelect.svelte";
   import Keybed from "./Keybed.svelte";
 
   let props: DeviceUiProps = $props();
+  // The handle reads reactive props at call time, so capture the (stable) props object once.
+  setDeviceHandle(makeHandle(untrack(() => props)));
 </script>
 
 <section class="guitar-focus">

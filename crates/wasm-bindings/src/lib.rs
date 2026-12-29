@@ -230,24 +230,13 @@ const NOTE: u8 = 69;
 
 // --- The real-time surface the AudioWorklet drains. ----------------------------------------------
 
-/// Capacity of the latest-wins [`ParamQueue`] — distinct controllable params pending within one
-/// quantum. Generous for a small studio (an initial scene load pushes all overridden knobs at once);
-/// a scene exceeding it drops the surplus (counted in `param_drops`). Revisit at scale.
+/// Capacity of the latest-wins [`ParamQueue`] — distinct params changed live within one quantum.
+/// Generous for human-rate input; saved values never use the queue. A flood past it drops the surplus
+/// (counted in `param_drops`).
 const PARAM_QUEUE_CAP: usize = 256;
 /// Event-queue capacity. Generous for human-rate input within one ~2.7 ms quantum; every queued
 /// event drains the very next [`render_quantum`](SceneEngine::render_quantum) so it never fills.
 const EVENT_QUEUE_CAP: usize = 64;
-
-/// A scene compiled off-block and waiting to go live, plus the initial param values to apply once it
-/// is installed (resolved against the *new* scene's handles, so they're applied after the swap).
-///
-/// After the install the same value holds the **retired** scene: `render_quantum` swaps the scenes in
-/// place and parks the whole thing (old scene + the spent `initial` list) in
-/// [`SceneEngine::retired`], so nothing is freed on the audio thread's render call.
-struct Pending {
-    scene: BuiltScene,
-    initial: Vec<(ParamHandle, f32)>,
-}
 
 /// The real-time engine surface: a scene built from a serialized
 /// [`Patch`] (via the `devices` crate) plus the implicit [`Capture`], driven **one AudioWorklet quantum
@@ -280,11 +269,11 @@ pub struct SceneEngine {
     current: BuiltScene,
     /// A scene built off-block by [`load_patch`](Self::load_patch), installed at the next
     /// [`render_quantum`](Self::render_quantum) boundary.
-    pending: Option<Pending>,
+    pending: Option<BuiltScene>,
     /// The scene the last install replaced, still allocated. `render_quantum` runs inside the
     /// AudioWorklet's `process()` on the audio thread, so it only *moves* the old scene here; the next
     /// call that arrives from a message handler (`load_patch` or a control setter) frees it.
-    retired: Option<Pending>,
+    retired: Option<BuiltScene>,
     capture: Capture,
     /// Pending control input, drained each `render_quantum` via `process_io`. Params are latest-wins
     /// target values; events are note-on/off stamped at the current block.
@@ -307,33 +296,16 @@ pub struct SceneEngine {
     /// ~2.7 ms slot) is timed **JS-side** in the worklet, because the engine is deterministic and
     /// clock-free (no ambient `Instant`/`SystemTime`, per the determinism rule).
     event_drops: u32,
-    /// Param updates dropped because the queue was full (latest-wins coalesces per param, so rare —
-    /// only a very large scene's initial load could approach [`PARAM_QUEUE_CAP`]).
+    /// Live param changes dropped because the queue was full (latest-wins coalesces per param, so it
+    /// takes more than [`PARAM_QUEUE_CAP`] distinct params moved between two quanta).
     param_drops: u32,
-}
-
-/// The (handle, value) pairs to apply for a scene's saved param values: each device's `ParamSetting`s
-/// resolved against the built scene. Unknown ids are skipped — a forward/backward-compatible patch may
-/// name a param this build doesn't have.
-fn initial_params(patch: &Patch, scene: &BuiltScene) -> Vec<(ParamHandle, f32)> {
-    let mut out = Vec::new();
-    for device in &patch.devices {
-        for setting in &device.params {
-            // One id may bind several handles (a device-level param group, e.g. power); each gets
-            // the saved value.
-            for &handle in scene.param(&device.id, setting.id) {
-                out.push((handle, setting.value));
-            }
-        }
-    }
-    out
 }
 
 // Native (Rust-only) construction + scene management — the wasm surface below parses a JS patch and
 // then calls these, and the tests use them directly (a `JsValue` needs a JS realm).
 impl SceneEngine {
-    /// Build the engine for an initial scene, applying the patch's saved param values so it matches the
-    /// scene from the first block. The fallible, allocating step (build + compile) — off the audio path.
+    /// Build the engine for an initial scene, starting at the patch's saved param values so it matches
+    /// the scene from the first sample. The fallible, allocating step (build + compile) — off the audio path.
     ///
     /// # Errors
     /// A [`BuildError`] if the patch can't be assembled or compiled.
@@ -358,10 +330,6 @@ impl SceneEngine {
 
         let capture = Capture::new(analog_rate, host_rate, FULL_SCALE_V);
         let host = vec![0.0_f32; capture.host_len(BLOCK_LEN)];
-        let mut params = ParamQueue::with_capacity(PARAM_QUEUE_CAP);
-        for (handle, value) in initial_params(patch, &current) {
-            let _ = params.set(handle, value); // applied on the first render_quantum
-        }
 
         Ok(Self {
             soundfonts,
@@ -369,7 +337,7 @@ impl SceneEngine {
             pending: None,
             retired: None,
             capture,
-            params,
+            params: ParamQueue::with_capacity(PARAM_QUEUE_CAP),
             events: EventQueue::with_capacity(EVENT_QUEUE_CAP),
             out: VoltageBuffer::zeros(BLOCK_LEN, analog_rate),
             host,
@@ -403,9 +371,7 @@ impl SceneEngine {
         // Free the previously retired scene first (we're off the render call), so at most three
         // scenes are ever alive: live, retired-until-now, and the one being built.
         self.release_retired();
-        let scene = Self::build_scene(patch, &self.soundfonts)?;
-        let initial = initial_params(patch, &scene);
-        self.pending = Some(Pending { scene, initial });
+        self.pending = Some(Self::build_scene(patch, &self.soundfonts)?);
         Ok(())
     }
 
@@ -479,17 +445,17 @@ impl SceneEngine {
     /// `BLOCK_LEN / M` host samples — into the engine-owned host buffer.
     ///
     /// First **installs a queued scene** if one is pending: swap it in at this block boundary, clear
-    /// the stale control queues (their handles index the old scene's stores), and apply the new
-    /// scene's saved param values. The old scene is not dropped here — this runs on the audio thread —
+    /// the stale control queues (their handles index the old scene's stores). The new scene already sits
+    /// at its param values, including changes made while it waited (see
+    /// [`set_param`](Self::set_param)). The old scene is not dropped here — this runs on the audio thread —
     /// but parked in `retired` for the next message-handler call to free. Then drains both control
     /// lanes and renders one block. Zero-alloc and zero-free on every call, including the installing
     /// one; read the result via [`out_ptr`](Self::out_ptr) / [`out_len`](Self::out_len).
     pub fn render_quantum(&mut self) {
-        if let Some(mut swap) = self.pending.take() {
-            // After the swap, `swap.scene` is the old scene; park it (and the spent `initial` list)
-            // whole. `queue_patch` always empties `retired` before a new `pending` exists, so this
+        if let Some(next) = self.pending.take() {
+            // Park the old scene whole. `queue_patch` always empties `retired` before a new `pending` exists, so this
             // assignment never drops a previous retiree here.
-            std::mem::swap(&mut self.current, &mut swap.scene);
+            self.retired = Some(std::mem::replace(&mut self.current, next));
             self.params.clear();
             self.events.clear();
             // The fresh schedule's event clock (`sample_pos`) restarts at 0, so the note-stamping clock
@@ -497,10 +463,6 @@ impl SceneEngine {
             // schedule's elapsed samples. Without this reset, a note after a deep-session swap lands
             // tens of thousands of samples in the new schedule's future (a multi-second firing lag).
             self.blocks = 0;
-            for &(handle, value) in &swap.initial {
-                let _ = self.params.set(handle, value);
-            }
-            self.retired = Some(swap);
         }
         self.current
             .schedule_mut()
@@ -513,9 +475,18 @@ impl SceneEngine {
 
     /// Set a smoothed control param by **device id + device-level param id** to `value` (latest-wins;
     /// the engine's `Smoother` de-zippers it — so *not* `AudioParam`). A no-op if the device/param is
-    /// unknown in the live scene. Off the hot path — JS calls it on slider input.
+    /// unknown, or if `value` isn't finite. Off the hot path — JS calls it on slider input.
+    ///
+    /// While a replacement scene waits to install, the change goes to **that** scene: the next quantum
+    /// installs it before rendering, so the live scene won't be heard again. It hasn't sounded yet, so
+    /// it takes the value at once instead of gliding. With the audio context suspended this window
+    /// lasts until the user resumes.
     pub fn set_param(&mut self, device: &str, param_id: u32, value: f32) {
         self.release_retired();
+        if let Some(pending) = &mut self.pending {
+            pending.reset_param(device, param_id, value);
+            return;
+        }
         // A param id may resolve to several handles — a device-level param group (e.g. the 8i6's
         // single power switch driving every stage's `powered`). Fan the one value out to all of them.
         // Copy the (few, Copy) handles first so the immutable scene borrow is dropped before the
@@ -612,7 +583,7 @@ impl SceneEngine {
     /// Returns the serializer error as a `JsValue` if serialization fails (it does not in practice).
     pub fn pending_device_descriptors(&self) -> Result<JsValue, JsValue> {
         match &self.pending {
-            Some(pending) => descriptors_to_js(&pending.scene),
+            Some(pending) => descriptors_to_js(pending),
             None => Ok(JsValue::NULL),
         }
     }
@@ -625,7 +596,7 @@ impl SceneEngine {
     pub fn pending_connection_losses(&self) -> Result<JsValue, JsValue> {
         match &self.pending {
             Some(pending) => {
-                serde_wasm_bindgen::to_value(pending.scene.connection_losses()).map_err(Into::into)
+                serde_wasm_bindgen::to_value(pending.connection_losses()).map_err(Into::into)
             }
             None => Ok(JsValue::NULL),
         }
@@ -817,7 +788,7 @@ impl SceneEngine {
     /// [`pending_device_descriptors`](Self::pending_device_descriptors).
     #[must_use]
     pub fn pending_signal_path_latency_ms(&self) -> Option<f64> {
-        self.pending.as_ref().map(|p| self.latency_ms(&p.scene))
+        self.pending.as_ref().map(|p| self.latency_ms(p))
     }
 }
 
@@ -1025,7 +996,7 @@ mod tests {
         // The SoundFont source, internal DA, high-impedance instrument output, and 1,000× gain
         // clip the gain stage at ±10 V. The speaker's 10 kΩ input loads its 150 Ω output, so the
         // actual capture tap's predicted rail is 10 × 10_000 / (10_000 + 150) = 9.852216 V.
-        // Measure after the 5 ms gain glide and the converter/capture FIRs have settled.
+        // Measure over enough blocks for the converter/capture FIRs to settle.
         let rail_peak = speaker_voltage_peak_over(&mut engine, 64);
         assert!(
             (rail_peak - 10.0 * 10_000.0 / 10_150.0).abs() < 0.001,
@@ -1092,14 +1063,144 @@ mod tests {
         b.devices[0].params = vec![ParamSetting { id: 0, value: 0.0 }];
         engine.queue_patch(&b).expect("B builds");
 
-        engine.render_quantum(); // installs B at this boundary, clears stale queues, applies LEVEL=0
+        engine.render_quantum(); // installs B at this boundary, already at LEVEL=0
         engine.note_on("synth", NOTE, 100); // resolves through B
-        // LEVEL glides to 0 over ~5 ms; the settled tail is silence.
-        let tail = peak_tail(&mut engine, 64, 16);
+        let peak = peak_over(&mut engine, 64);
         assert!(
-            tail < 0.01,
-            "after loading B (LEVEL 0) the voice should be silent, got {tail}"
+            peak < 0.01,
+            "after loading B (LEVEL 0) the voice should be silent, got {peak}"
         );
+    }
+
+    /// The canonical patch with the synth's LEVEL (device param 0) saved at `level`.
+    fn patch_at_level(level: f32) -> Patch {
+        let mut patch = canonical_patch();
+        patch.devices[0].params = vec![ParamSetting {
+            id: 0,
+            value: level,
+        }];
+        patch
+    }
+
+    /// A saved LEVEL of 0 (default 1) is silent from the first block. Gliding in from the default
+    /// would let the start of the note through: 5 ms is about two quanta.
+    #[test]
+    fn saved_values_apply_from_the_first_sample() {
+        let mut engine = SceneEngine::from_patch(&patch_at_level(0.0)).expect("builds");
+        engine.note_on("synth", NOTE, 100);
+        let peak = peak_over(&mut engine, 32);
+        assert!(
+            peak < 0.01,
+            "a scene saved at LEVEL 0 stays silent, got {peak}"
+        );
+    }
+
+    /// A change made after `queue_patch` and before the quantum that installs it is what plays, with
+    /// no glide from the saved value. The last change wins, and a NaN doesn't disturb it.
+    #[test]
+    fn a_change_during_a_swap_reaches_the_new_scene() {
+        let mut engine = SceneEngine::from_patch(&canonical_patch()).expect("builds");
+        engine
+            .queue_patch(&patch_at_level(1.0))
+            .expect("replacement builds");
+        engine.set_param("synth", 0, 0.7);
+        engine.set_param("synth", 0, 0.0);
+        engine.set_param("synth", 0, f32::NAN);
+        engine.render_quantum(); // installs
+        engine.note_on("synth", NOTE, 100);
+        let peak = peak_over(&mut engine, 32);
+        assert!(peak < 0.01, "LEVEL 0 set mid-swap must hold, got {peak}");
+        assert_eq!(engine.param_drops(), 0);
+    }
+
+    /// Once the new scene is live, a change glides again: LEVEL 1 → 0 mid-note still sounds in the
+    /// first quantum (2.7 ms of a 5 ms glide) and is silent after it.
+    #[test]
+    fn live_changes_still_glide_after_a_swap() {
+        let mut engine = SceneEngine::from_patch(&canonical_patch()).expect("builds");
+        engine.queue_patch(&canonical_patch()).expect("builds");
+        engine.render_quantum();
+        engine.note_on("synth", NOTE, 100);
+        let _ = peak_over(&mut engine, 32);
+
+        engine.set_param("synth", 0, 0.0);
+        let gliding = speaker_voltage_peak_over(&mut engine, 1);
+        assert!(gliding > 0.05, "the change must glide, got {gliding}");
+        let settled = peak_tail(&mut engine, 32, 8);
+        assert!(settled < 0.01, "and reach silence, got {settled}");
+    }
+
+    /// Two 8i6s, each with every param saved, listed so that `power` — the last interface's Power,
+    /// which defaults to on — is the final saved value in the patch.
+    fn two_interface_patch(power: f32) -> Patch {
+        let descriptor = descriptors()
+            .into_iter()
+            .find(|d| d.type_id == "scarlett_8i6")
+            .expect("the 8i6 is in the catalog");
+        let interface = |id: &str| {
+            let mut device = dev(id, "scarlett_8i6");
+            device.params = descriptor
+                .params
+                .iter()
+                .map(|p| ParamSetting {
+                    id: p.id,
+                    value: match p.id {
+                        16 => 1.0, // Combo In 1 → Monitor L
+                        205 => power,
+                        _ => p.default,
+                    },
+                })
+                .collect();
+            device
+        };
+        Patch {
+            devices: vec![
+                dev("synth", "synth_voice"),
+                dev("spk", "speaker"),
+                interface("spare"),
+                interface("if"),
+            ],
+            connections: vec![conn("synth", 0, "if", 0), conn("if", 2, "spk", 0)],
+            output: PortRef {
+                device: "spk".into(),
+                port: 0,
+            },
+        }
+    }
+
+    /// Two 8i6s carry more saved values than the live queue holds, and every one applies: switching
+    /// the last interface off in the patch silences it.
+    #[test]
+    fn a_scene_larger_than_the_param_queue_keeps_every_saved_value() {
+        let peak_with_power = |power: f32| {
+            let patch = two_interface_patch(power);
+            let saved: usize = patch.devices.iter().map(|d| d.params.len()).sum();
+            assert!(saved > PARAM_QUEUE_CAP, "only {saved} saved values");
+            let mut engine = SceneEngine::from_patch(&patch).expect("builds");
+            engine.note_on("synth", NOTE, 100);
+            let peak = speaker_voltage_peak_over(&mut engine, 64);
+            assert_eq!(engine.param_drops(), 0);
+            peak
+        };
+        let on = peak_with_power(1.0);
+        assert!(on > 0.05, "a powered interface passes the note, got {on} V");
+        let off = peak_with_power(0.0);
+        assert!(off < 1e-3, "Power off must not be dropped, got {off} V");
+    }
+
+    /// A live flood past the queue's capacity is counted, never silent.
+    #[test]
+    fn live_param_overflow_is_counted() {
+        let mut patch = canonical_patch();
+        patch.devices.push(dev("if1", "scarlett_8i6"));
+        patch.devices.push(dev("if2", "scarlett_8i6"));
+        let mut engine = SceneEngine::from_patch(&patch).expect("builds");
+        for device in ["if1", "if2"] {
+            for id in 0..204 {
+                engine.set_param(device, id, 0.0); // 408 ungrouped params, one handle each
+            }
+        }
+        assert_eq!(engine.param_drops() as usize, 408 - PARAM_QUEUE_CAP);
     }
 
     /// Regression: after a hot-swap **deep into a session**, a note must fire *promptly* on the fresh
