@@ -292,7 +292,7 @@ const CONTROL: {
   [K in ControlMessage["type"]]: {
     message: Extract<ControlMessage, { type: K }>;
     call: unknown[];
-    then?: unknown[][];
+    followedBy?: unknown[][];
   }[];
 } = {
   param: [
@@ -343,7 +343,7 @@ const CONTROL: {
       },
       call: ["transport_seek", "daw", 7],
       // Seeking empties the rings, so the refill comes after it.
-      then: [
+      followedBy: [
         ["feed_playback", "daw", 0, new Uint8Array([1, 2])],
         ["feed_playback", "daw", 1, new Uint8Array([3, 4])],
       ],
@@ -390,7 +390,7 @@ describe("page → worklet", () => {
     const { send } = await start();
     FakeSceneEngine.calls = [];
     send(message);
-    expect(FakeSceneEngine.calls).toEqual([call, ...then]);
+    expect(FakeSceneEngine.calls).toEqual([call, ...followedBy]);
   });
 });
 
