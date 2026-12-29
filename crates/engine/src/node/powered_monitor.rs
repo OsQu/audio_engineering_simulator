@@ -22,7 +22,8 @@ use crate::signal::Lane;
 /// into the air, the seam a mic picks back up.
 ///
 /// - **Sensitivity** (Pa/V) is a fixed transducer property set at [`new`](Self::new), not a knob —
-///   the calibration anchor is **1 Pa/V** (1 V drive ⇒ 1 Pa peak ≈ 94 dB SPL at unity volume).
+///   the calibration anchor is **1 Pa/V** (1 V RMS drive ⇒ 1 Pa RMS ≈ 94 dB SPL at unity volume; a 1 V
+///   *peak* sine is 3 dB less, 91 dB SPL).
 /// - **Volume** is the [`VOLUME`](Self::VOLUME) control param: a smoothed **attenuator from unity**
 ///   (0 dB) down to silence — a monitor's level pot, exactly like the interface monitor amp. It does
 ///   not boost; loop gain is pushed upstream (the preamp), which is where the feedback lesson lives.
@@ -49,7 +50,7 @@ impl PoweredMonitor {
     const VOLUME_SMOOTH_MS: f32 = 5.0;
 
     /// A powered monitor of `sensitivity` pascals per volt (~1.0 = 1 Pa/V, the calibration anchor:
-    /// 1 V ⇒ 1 Pa ≈ 94 dB SPL at unity volume), presenting the bridging input impedance `z_in`.
+    /// 1 V RMS ⇒ 1 Pa RMS ≈ 94 dB SPL at unity volume), presenting the bridging input impedance `z_in`.
     ///
     /// Like the [`Speaker`](super::Speaker) it is a line-level *bridging* input — it doesn't load its
     /// source (we model neither speaker current draw nor amplifier power), so `z_in` is high and
@@ -153,8 +154,8 @@ mod tests {
 
     #[test]
     fn radiates_drive_volts_times_sensitivity_at_the_calibration_anchor() {
-        // The 1 Pa/V anchor at unity volume: 1 V drive · 1 Pa/V · 1 = 1 Pa peak, which is 94 dB SPL
-        // exactly (the calibration anchor 1 Pa = 93.98 dB SPL). No schedule ⇒ volume falls back to
+        // The 1 Pa/V anchor at unity volume: 1 V drive · 1 Pa/V · 1 = 1 Pa. The drive is
+        // constant, so its RMS is its value: 1 Pa RMS = 93.98 dB SPL. No schedule ⇒ volume falls back to
         // its unity default.
         let buf = run_monitor(1.0, Volts::new(1.0), 8, None);
         for k in 0..8 {

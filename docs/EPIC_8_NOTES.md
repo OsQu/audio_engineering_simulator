@@ -130,8 +130,8 @@ slice, validated with tests as the oracle for the physical domain (§9).
   and an acoustic↔analog edge is rejected as `DomainMismatch`.
 - **Task 8.1.4 — the `SoundSource` node (vox engine node).** A sine at `FREQ`, emitted at a `LEVEL` knob in
   dB SPL → Pa → `Lane::Acoustic`; one acoustic output, no inputs; deterministic phase accumulator; zero-alloc,
-  panic-free. *Validate (hand calc):* the emitted peak pressure is ≈1 Pa at 94 dB SPL and 20 Pa at 120 dB SPL
-  (read back via `pascals_to_spl` on the block peak); silent at construction until prepared.
+  panic-free. *Validate (hand calc):* the emitted RMS pressure is ≈1 Pa at 94 dB SPL and 20 Pa at 120 dB SPL
+  (read back via `pascals_to_spl` on the RMS; a sine peaks √2 above it); silent at construction until prepared.
 - **Task 8.1.5 — the mics become transducers.** `CondenserMic` and `DynamicMic` each gain one acoustic input;
   `process` computes the differential `s = pressure × sensitivity`, keeping the phantom pedestal / passive-0
   common-mode / power-gate logic on top; the self-tone + `FREQ`/`LEVEL`-volts params are replaced by
@@ -159,9 +159,9 @@ condenser-vs-dynamic sensitivity gap is confirmed numerically, and the full gate
   acoustic↔analog **for free**. `acoustic_seam` white-box tests prove the mono lane, the unity copy, and the
   `DomainMismatch`.
 - **Task 8.1.4** — `SoundSource` node (`node/sound_source.rs`), the first node that *emits* pressure: a sine
-  at `FREQ` radiating at a `LEVEL` = **peak pressure in Pascals** (linear, like `GainStage`'s gain — the
+  at `FREQ` radiating at a `LEVEL` = **RMS pressure in Pascals** (linear, like `GainStage`'s gain — the
   dB-SPL knob is the UI's concern). Deterministic free-running phase; zero-alloc/panic-free. Oracles: 94 dB
-  SPL ⇒ ≈1 Pa peak, 120 dB ⇒ 20 Pa.
+  SPL ⇒ ≈1 Pa RMS (1.41 Pa peak), 120 dB ⇒ 20 Pa RMS.
 - **Task 8.1.5** — both mics became **acoustic→analog transducers**: one acoustic input, `differential =
   pressure × sensitivity`, the self-tone oscillator + `LEVEL`/`FREQ` params **removed** and replaced by a
   fixed `SENSITIVITY` (V/Pa) — mics now have **no control params**; an unpatched mic is silent. Condenser
@@ -281,9 +281,9 @@ essentially a `web/` story plus the numeric exit gate.
   `vox → mic → 8i6 preamp` scene test reading the post-preamp **In 1 Peak** meter (dBu) and asserting the
   gain-staging by hand calc. A whisper (30 dB SPL) is buried at the −60 floor — below the AD LSB and the
   condenser's f32 phantom-pedestal cancellation floor (you need a sensitive mic + lots of gain). At 94 dB SPL /
-  default gain, the condenser reads −29.89 dBu and the dynamic −43.91 dBu — the **~14 dB gap emergent** from
+  default gain, the condenser reads −26.88 dBu and the dynamic −40.90 dBu — the **~14 dB gap emergent** from
   transducer efficiency (5× sensitivity) plus the deeper dynamic loading divider. A cranked amp (120 dB SPL) at
-  ×100 gain pins the 10 V rail (+22.22 dBu, ~5.9 dB clipped) without the PAD and lands clean at +18.11 dBu with
+  ×100 gain pins the 10 V rail (+22.22 dBu, ~8.9 dB clipped) without the PAD and lands clean at +21.12 dBu with
   it. Nothing special-cased — it all falls out of `v = pressure × sensitivity` + the existing dividers/rail.
 
 *Deviations / notes (not bugs):*
@@ -357,7 +357,7 @@ mic*) and the §5.5 scope extension settled at planning (device-to-device radiat
 - **Task 8.3.1 — The powered-monitor converter node (engine).** A new `node/…` (e.g. `PoweredMonitor`): analog
   voltage input + acoustic output, `pressure = drive_volts × sensitivity × volume`, a `Volume` param (log taper,
   attenuator from 0 dB). Zero-alloc / panic-free / denormal-safe; `no_alloc` green. *Validate (hand calc):* 1 V
-  drive × sensitivity × unity volume = the calibrated peak pressure (asserted in Pa **and** its dB SPL); volume
+  drive × sensitivity × unity volume = the calibrated pressure (asserted in Pa **and** its dB SPL); volume
   −6 dB halves the pressure; a `declares_faces` test confirms `inputs()[0].domain() == Analog` and
   `outputs()[0].domain() == Acoustic` (`lane_count() == 1`, mono).
 - **Task 8.3.2 — Acoustic edges delay-eligible; the air edge carries the latency (engine cycle-break).** Extend
