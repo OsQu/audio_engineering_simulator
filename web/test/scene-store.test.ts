@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   defaultScene,
+  loadScene,
+  openingScene,
   parseScene,
   parseSpaces,
+  readScene,
   SCHEMA_VERSION,
+  type Scene,
+  saveScene,
   serializeScene,
   studioSpaceList,
 } from "../src/scene-store";
@@ -75,6 +80,149 @@ describe("scene store", () => {
     expect(parseScene("not json")).toBeNull();
     expect(parseScene(JSON.stringify({ schemaVersion: SCHEMA_VERSION, ui: {} }))).toBeNull();
     expect(parseScene(JSON.stringify({ schemaVersion: SCHEMA_VERSION, patch: {} }))).toBeNull();
+  });
+});
+
+// A scene that uses every field a save can hold.
+function fullScene(): Scene {
+  const scene = defaultScene();
+  scene.patch.connections[1].cable = {
+    typeId: "patch_short",
+    resistanceOhms: 0.05,
+    capacitanceFarads: 5e-11,
+  };
+  scene.patch.connections[2].duplex = true;
+  scene.ui.racks = [
+    {
+      id: "rack",
+      space: "control-room",
+      wall: "left",
+      facing: "back",
+      position: { x: 1, y: 2, z: 3 },
+      slots: 8,
+    },
+  ];
+  scene.ui.placements.spk.rack = { id: "rack", uSlot: 2 };
+  scene.ui.portals = { "a|b": { dx: 4, dy: 5 } };
+  scene.ui.bench = { dev: { x: 6, y: 7, facing: "front" } };
+  scene.ui.benchWatch = [{ device: "synth", kind: "param", id: "0" }];
+  scene.ui.tracks = {
+    computer: [{ input: 0, armed: false, monitoring: true, level: 1, name: "Vox" }],
+  };
+  return scene;
+}
+
+type Path = (string | number)[];
+
+// Every path in `value` to a leaf or container `pick` selects.
+function pathsTo(value: unknown, pick: (v: unknown) => boolean, path: Path = []): Path[] {
+  const here = pick(value) ? [path] : [];
+  if (typeof value !== "object" || value === null) return here;
+  const inner = Object.entries(value).flatMap(([k, v]) =>
+    pathsTo(v, pick, [...path, Array.isArray(value) ? Number(k) : k]),
+  );
+  return [...here, ...inner];
+}
+
+// A copy of `scene` as JSON text with the value at `path` replaced by the JSON text `json`.
+function withJson(scene: Scene, path: Path, json: string): string {
+  const copy = JSON.parse(serializeScene(scene));
+  const parent = path.slice(0, -1).reduce((node, key) => node[key], copy);
+  parent[path[path.length - 1]] = "@@";
+  return JSON.stringify(copy).replace('"@@"', json);
+}
+
+const named = (path: Path): string =>
+  path.reduce<string>((s, k) => (typeof k === "number" ? `${s}[${k}]` : `${s}.${k}`), "scene");
+
+describe("a malformed save", () => {
+  const body: Path[] = pathsTo(fullScene(), () => true).filter(
+    ([top, ...rest]) => top === "patch" || (top === "ui" && rest.length > 0),
+  );
+
+  it("accepts a scene that uses every field", () => {
+    expect(readScene(serializeScene(fullScene()))).toEqual({ scene: fullScene() });
+  });
+
+  it("reports the empty ui and patch that used to break every load", () => {
+    const raw = JSON.stringify({ schemaVersion: SCHEMA_VERSION, ui: {}, patch: {} });
+    expect(readScene(raw).problem).toBe("scene.ui.spaces: expected a list");
+  });
+
+  const numbers = pathsTo(fullScene(), (v) => typeof v === "number").filter(
+    ([top]) => top !== "schemaVersion",
+  );
+  // `null` is what JSON makes of NaN; 1e999 parses to Infinity.
+  it.each(
+    numbers.map((path) => [named(path), path] as const),
+  )("rejects a non-finite %s", (name, path) => {
+    for (const json of ["null", "1e999", '"1"']) {
+      expect(readScene(withJson(fullScene(), path, json)).problem).toContain(`${name}: `);
+    }
+  });
+
+  it("rejects null in place of any field", () => {
+    for (const path of body) {
+      expect(readScene(withJson(fullScene(), path, "null")).problem).toContain(named(path));
+    }
+  });
+
+  it("rejects a rack too tall to draw", () => {
+    const raw = withJson(fullScene(), ["ui", "racks", 0, "slots"], "1000000000");
+    expect(readScene(raw).problem).toContain("scene.ui.racks[0].slots");
+  });
+
+  it("rejects duplicates in the lists the views key by identity", () => {
+    const lists = (s: Scene): unknown[][] => [
+      s.patch.devices,
+      s.patch.connections,
+      s.ui.spaces,
+      s.ui.racks,
+      s.ui.benchWatch ?? [],
+    ];
+    for (let i = 0; i < lists(fullScene()).length; i++) {
+      const scene = fullScene();
+      const list = lists(scene)[i];
+      list.push(structuredClone(list[0]));
+      expect(readScene(serializeScene(scene)).problem).toContain("expected no duplicates");
+    }
+  });
+});
+
+describe("the stored scene", () => {
+  const KEY = "aes.scene";
+  let stored: Map<string, string>;
+
+  beforeEach(() => {
+    stored = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => void stored.set(k, v),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens the default scene quietly when nothing is saved", () => {
+    expect(loadScene()).toBeNull();
+    expect(openingScene()).toEqual({ scene: defaultScene() });
+  });
+
+  it("opens a readable save, with the default scene to fall back on", () => {
+    saveScene(fullScene());
+    expect(openingScene()).toEqual({ scene: fullScene(), fallback: defaultScene() });
+  });
+
+  it("opens the default scene with a message, and keeps the save, when it is unreadable", () => {
+    const noRooms = fullScene();
+    noRooms.ui.spaces = [];
+    const old = { ...fullScene(), schemaVersion: SCHEMA_VERSION - 1 };
+    for (const raw of ["{oops", "null", serializeScene(noRooms), serializeScene(old)]) {
+      stored.set(KEY, raw);
+      const { scene, notice } = openingScene();
+      expect(scene).toEqual(defaultScene());
+      expect(notice).toMatch(/can't be used/);
+      expect(stored.get(KEY)).toBe(raw);
+    }
   });
 });
 

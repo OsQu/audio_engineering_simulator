@@ -33,6 +33,7 @@ use crate::catalog::{
 use crate::scene::{CableSpec, Connection, Patch, PortRef};
 
 mod validate;
+pub use validate::ValueError;
 
 /// Why assembling a [`Patch`] failed — all caught off the audio thread (the hot path never sees a
 /// patch). Each variant names the offending scene element so the UI can point at it.
@@ -77,39 +78,8 @@ pub enum BuildError {
     /// A connection is flagged **duplex** but one of its endpoints isn't a duplex jack (no
     /// `duplex_partner`), so there's no paired port to carry the reverse leg. Names the offending port.
     NotDuplex { device: String, port: u32 },
-    /// A device's structural config is not finite or lies outside its descriptor's limits.
-    ConfigOutOfRange {
-        device: String,
-        key: String,
-        value: f32,
-        min: f32,
-        max: f32,
-    },
-    /// A selector config names a value that isn't one of its descriptor's options.
-    ConfigNotAnOption {
-        device: String,
-        key: String,
-        value: f32,
-    },
-    /// A saved param value is not finite or lies outside its descriptor's range.
-    ParamOutOfRange {
-        device: String,
-        param: u32,
-        label: String,
-        value: f32,
-        min: f32,
-        max: f32,
-    },
-    /// A connection's cable has a non-finite or out-of-range electrical value. Names both ends.
-    CableOutOfRange {
-        from: PortRef,
-        to: PortRef,
-        /// What is out of range, with its unit: "resistance (ohms)" or "capacitance (farads)".
-        quantity: &'static str,
-        value: f32,
-        min: f32,
-        max: f32,
-    },
+    /// A config, param or cable value is not finite or lies outside its limits.
+    Value(ValueError),
     /// The engine rejected the assembled graph (domain mismatch, cycle, indivisible rate, …).
     Compile(CompileError),
 }
@@ -156,43 +126,7 @@ impl fmt::Display for BuildError {
             Self::NotDuplex { device, port } => {
                 write!(f, "device {device:?} port {port} is not a duplex jack")
             }
-            Self::ConfigOutOfRange {
-                device,
-                key,
-                value,
-                min,
-                max,
-            } => write!(
-                f,
-                "device {device:?} config {key:?} is {value}, outside {min} to {max}"
-            ),
-            Self::ConfigNotAnOption { device, key, value } => write!(
-                f,
-                "device {device:?} config {key:?} is {value}, which is not one of its options"
-            ),
-            Self::ParamOutOfRange {
-                device,
-                param,
-                label,
-                value,
-                min,
-                max,
-            } => write!(
-                f,
-                "device {device:?} param {param} ({label}) is {value}, outside {min} to {max}"
-            ),
-            Self::CableOutOfRange {
-                from,
-                to,
-                quantity,
-                value,
-                min,
-                max,
-            } => write!(
-                f,
-                "cable {:?} port {} -> {:?} port {}: {quantity} is {value}, outside {min} to {max}",
-                from.device, from.port, to.device, to.port
-            ),
+            Self::Value(error) => error.fmt(f),
             Self::Compile(e) => write!(f, "compile error: {e:?}"),
         }
     }
@@ -203,6 +137,12 @@ impl std::error::Error for BuildError {}
 impl From<CompileError> for BuildError {
     fn from(e: CompileError) -> Self {
         Self::Compile(e)
+    }
+}
+
+impl From<ValueError> for BuildError {
+    fn from(error: ValueError) -> Self {
+        Self::Value(error)
     }
 }
 
@@ -542,6 +482,41 @@ fn duplex_reverse(
     ))
 }
 
+/// Each device's instance map and its per-instance descriptor, both keyed by scene device id.
+type BuiltDevices = (
+    BTreeMap<String, BuiltDevice>,
+    BTreeMap<String, DeviceDescriptor>,
+);
+
+/// Instantiate every device of `patch` into `graph`. A device's config is checked before any node is
+/// built from it, and its saved params against the face that build gives it.
+fn instantiate_devices(
+    patch: &Patch,
+    graph: &mut Graph,
+    context: &BuildContext,
+) -> Result<BuiltDevices, BuildError> {
+    let mut devices: BTreeMap<String, BuiltDevice> = BTreeMap::new();
+    let mut descs: BTreeMap<String, DeviceDescriptor> = BTreeMap::new();
+    for device in &patch.devices {
+        if devices.contains_key(&device.id) {
+            return Err(BuildError::DuplicateDevice {
+                id: device.id.clone(),
+            });
+        }
+        validate::configs(device)?;
+        let config = DeviceConfig::new(&device.config);
+        let (built, descriptor) = instantiate_described(&device.type_id, &config, graph, context)?
+            .ok_or_else(|| BuildError::UnknownType {
+                id: device.id.clone(),
+                type_id: device.type_id.clone(),
+            })?;
+        validate::params(device, &descriptor)?;
+        devices.insert(device.id.clone(), built);
+        descs.insert(device.id.clone(), descriptor);
+    }
+    Ok((devices, descs))
+}
+
 /// Assemble a runnable [`Patch`] into a compiled [`BuiltScene`] at the given block length, analog
 /// `rate`, and `seed`. See the module docs for the steps; all failures surface as [`BuildError`].
 /// The scene starts **at** the patch's saved param values: nothing is left for the host to apply.
@@ -575,27 +550,7 @@ pub fn build_patch_with_assets(
     //    descriptor (from the same expansion — each device is built once). The descriptors drive the
     //    connector / channel-count / duplex / output-tap checks below, against each instance's own
     //    config-driven face.
-    let mut devices: BTreeMap<String, BuiltDevice> = BTreeMap::new();
-    let mut descs: BTreeMap<String, DeviceDescriptor> = BTreeMap::new();
-    for device in &patch.devices {
-        if devices.contains_key(&device.id) {
-            return Err(BuildError::DuplicateDevice {
-                id: device.id.clone(),
-            });
-        }
-        validate::configs(device)?; // before any node is built from them
-        let config = DeviceConfig::new(&device.config);
-        let (built, descriptor) =
-            instantiate_described(&device.type_id, &config, &mut graph, &context)?.ok_or_else(
-                || BuildError::UnknownType {
-                    id: device.id.clone(),
-                    type_id: device.type_id.clone(),
-                },
-            )?;
-        validate::params(device, &descriptor)?;
-        devices.insert(device.id.clone(), built);
-        descs.insert(device.id.clone(), descriptor);
-    }
+    let (devices, descs) = instantiate_devices(patch, &mut graph, &context)?;
 
     // 2. Remap each scene connection (and the output tap) through the device maps to graph edges,
     //    recording each connection's graph edge index (edges are appended in call order, after the

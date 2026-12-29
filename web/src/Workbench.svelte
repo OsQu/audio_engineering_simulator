@@ -18,6 +18,7 @@
   import BenchStage from "./BenchStage.svelte";
   import DebugPanel from "./DebugPanel.svelte";
   import Keybed from "./widgets/Keybed.svelte";
+  import Notice from "./widgets/Notice.svelte";
   import type { WorldApi } from "./world-api";
   import { BENCH_DEVICE, benchScene, bootstrapScene } from "./workbench-scene";
 
@@ -32,7 +33,16 @@
 
   // This view root's own session, booted on the bootstrap scene so the worklet builds + posts the catalog
   // even for an unknown typeId. Boot on mount (suspended); start() is idempotent so the effect is safe.
-  const session = new SceneSession(bootstrapScene());
+  // The URL's temp scene, read **once** at init (before any write can overwrite it) — the rebuild→reload
+  // restore. `null` when absent, or unreadable (→ regenerate the default bench).
+  const urlScene = new URLSearchParams(location.search).get("s");
+  const initialUrlScene = decodeScene(urlScene);
+  const session = new SceneSession(bootstrapScene(), {
+    notice:
+      urlScene && !initialUrlScene
+        ? "The bench in this URL can't be read, so this is a fresh one."
+        : undefined,
+  });
   $effect(() => {
     void session.start(() => {});
   });
@@ -54,10 +64,6 @@
     typeId ? (session.catalog.find((d) => d.typeId === typeId) ?? null) : null,
   );
 
-  // The URL's temp scene, read **once** at init (before any write can overwrite it) — the rebuild→reload
-  // restore. `null` when absent / malformed / from an older schema (→ regenerate the default bench).
-  const initialUrlScene = decodeScene(new URLSearchParams(location.search).get("s"));
-
   // The type the bench scene is currently built for — the swap guard (tracking this, not the loaded DUT
   // typeId, avoids a collision when the requested device *is* the bootstrap type, `synth_voice`).
   let benchedFor = $state<string | null>(null);
@@ -65,14 +71,20 @@
   // Once the engine is up and the requested device is known, make the bench scene the live scene — a
   // one-time hot-swap off the bootstrap, and again if the route's typeId changes. Prefer the URL-persisted
   // scene when it's for *this* device (reload restore); else the
-  // freshly-generated default bench (device under test).
+  // freshly-generated default bench (device under test), which also stands in if the engine refuses the
+  // URL's scene.
   $effect(() => {
     if (!session.ready || !requested || benchedFor === requested.typeId) return;
     const urlDut = initialUrlScene?.patch.devices.find((d) => d.id === BENCH_DEVICE)?.typeId;
-    const scene =
-      urlDut === requested.typeId ? initialUrlScene : benchScene(requested, session.catalog);
+    const fresh = benchScene(requested, session.catalog);
+    const restored = urlDut === requested.typeId ? initialUrlScene : null;
+    const scene = restored ?? fresh;
     if (!scene) return;
-    session.replaceTopology("load workbench scene", scene);
+    session.replaceTopology("load workbench scene", scene, (message) => {
+      if (!restored || !fresh) return;
+      session.notice = `The bench in this URL can't be used, so this is a fresh one: ${message}.`;
+      session.replaceTopology("load workbench scene", fresh);
+    });
     benchedFor = requested.typeId;
   });
 
@@ -257,6 +269,7 @@
 />
 
 <main class="workbench" class:drawer-open={!!requested && debugOpen}>
+  <Notice {session} />
   {#if !session.ready}
     <p class="booting">Booting engine… <span class="muted">{session.status}</span></p>
   {:else if requested}

@@ -3,7 +3,7 @@
 // path). It owns the engine lifecycle, the live readout state streaming from the worklet, the
 // authoritative `Scene`, and the param/config control lanes that mutate it. A class with `$state`
 // fields (a `.svelte.ts` rune module), constructed once per view root with its initial scene — App
-// seeds from `loadScene() ?? defaultScene()`; the workbench seeds from the URL.
+// seeds from `openingScene()`; the workbench seeds from the URL.
 
 import {
   type CableType,
@@ -34,6 +34,7 @@ import { resizeTracks, setSceneTrack } from "./scene-ops";
 import {
   loadScene,
   type Scene,
+  savedSceneNotice,
   saveScene,
   setSceneConfig,
   setSceneParam,
@@ -75,16 +76,25 @@ export interface MidiLogEntry {
   sent: boolean;
 }
 
+/** The computer's structural config for its DAW track count. */
+const TRACK_COUNT_KEY = "track_count";
+
 /** How many recent note events the MIDI monitor keeps (newest-first, older ones drop off). */
 const MIDI_LOG_MAX = 32;
 
 /** Buckets in a take's waveform thumbnail — enough resolution for a channel-strip-width display. */
 const WAVEFORM_BUCKETS = 120;
 
+/** Called once the engine is live, for the view root's own bring-up. */
+type OnReady = (r: ReadyMessage, send: (msg: ControlMessage) => void) => void;
+
 export class SceneSession {
   // --- Engine lifecycle + status ------------------------------------------------------------------
   status = $state("idle");
   health = $state("");
+  // A problem the user must see (a save that couldn't be read or written), shown as a banner by the view
+  // root until dismissed. Unlike `status`, which only the debug drawer shows.
+  notice = $state("");
   midiStatus = $state("MIDI: requesting access…");
   started = $state(false);
   ready = $state(false);
@@ -161,8 +171,18 @@ export class SceneSession {
   #unwireMidi: (() => void) | null = null;
   #disposed = false;
 
-  constructor(initialScene: Scene) {
+  // --- Recovery -----------------------------------------------------------------------------------
+  // The scene to start with instead if the engine refuses the initial one. Used at most once.
+  #fallback: Scene | null;
+  // Whether a user gesture has asked for sound, so a restarted engine sounds too.
+  #resumeRequested = false;
+  // Called if the engine refuses the structural edit in flight.
+  #onRejected: ((message: string) => void) | null = null;
+
+  constructor(initialScene: Scene, options: { fallback?: Scene; notice?: string } = {}) {
     this.scene = initialScene;
+    this.#fallback = options.fallback ?? null;
+    this.notice = options.notice ?? "";
   }
 
   // A device's current reading for a readout id, or the meter floor if none has arrived yet. An arrow
@@ -179,6 +199,7 @@ export class SceneSession {
   // this must be called from a user gesture. The scene view calls it right after start (its start button
   // is the gesture); the workbench calls it on the first interaction. A no-op before the engine is up.
   async resume(): Promise<void> {
+    this.#resumeRequested = true;
     await this.#resume?.();
   }
 
@@ -204,6 +225,11 @@ export class SceneSession {
     this.#unwireMidi = null;
     if (this.#topologyDeadline) clearTimeout(this.#topologyDeadline);
     this.#topologyDeadline = null;
+    this.#releaseEngine();
+  }
+
+  /** Let go of the running engine and the storage worker that serves its takes. */
+  #releaseEngine(): void {
     this.#daw?.stopPlayback();
     this.#daw = null;
     this.#storageWorker?.terminate();
@@ -211,6 +237,8 @@ export class SceneSession {
     this.#storage = null;
     void this.#disposeEngine?.();
     this.#disposeEngine = null;
+    this.#setVolume = null;
+    this.#resume = null;
     this.send = null;
     this.ready = false;
   }
@@ -247,8 +275,13 @@ export class SceneSession {
     return $state.snapshot(this.scene.patch);
   }
 
-  /** Stage one serial structural edit. `edit` is replayed against the latest scene only on acceptance. */
-  proposeTopology(label: string, edit: (scene: Scene) => void): boolean {
+  /** Stage one serial structural edit. `edit` is replayed against the latest scene only on acceptance;
+   *  if the engine refuses it, the scene stays as it is and `onRejected` gets the reason. */
+  proposeTopology(
+    label: string,
+    edit: (scene: Scene) => void,
+    onRejected?: (message: string) => void,
+  ): boolean {
     const send = this.send;
     if (!send) {
       this.status = "engine is not ready to validate this patch";
@@ -269,6 +302,7 @@ export class SceneSession {
           : "waiting for the previous topology change";
       return false;
     }
+    this.#onRejected = onRejected ?? null;
     send({ type: "loadPatch", transaction: result.request, patch: candidate.patch });
     this.status = `applying ${label}…`;
     this.#armTopologyDeadline();
@@ -280,8 +314,12 @@ export class SceneSession {
     return this.proposeTopology("patch change", (scene) => Object.assign(scene, candidate));
   }
 
-  replaceTopology(label: string, candidate: Scene): boolean {
-    return this.proposeTopology(label, (scene) => Object.assign(scene, candidate));
+  replaceTopology(
+    label: string,
+    candidate: Scene,
+    onRejected?: (message: string) => void,
+  ): boolean {
+    return this.proposeTopology(label, (scene) => Object.assign(scene, candidate), onRejected);
   }
 
   /** Temporary producer bridge: even legacy callers now use the acknowledged transaction channel. */
@@ -322,6 +360,7 @@ export class SceneSession {
       if (this.topology.outcome.kind === "rejected") {
         this.#heldMoves.clear(); // the scene stays, and it already has them
         this.status = `topology rejected: ${this.topology.outcome.message}`;
+        this.#onRejected?.(this.topology.outcome.message);
       }
       return;
     }
@@ -357,7 +396,11 @@ export class SceneSession {
   retryTopology(): void {
     if (this.topology.outcome.kind !== "rejected") return;
     const { label, delta } = this.topology.outcome.request;
-    this.proposeTopology(label, delta.payload as (scene: Scene) => void);
+    this.proposeTopology(
+      label,
+      delta.payload as (scene: Scene) => void,
+      this.#onRejected ?? undefined,
+    );
   }
 
   // The current value of a device-local param (live override else descriptor default), bound to the map.
@@ -421,6 +464,9 @@ export class SceneSession {
       get sends() {
         return session.sendsOf(device);
       },
+      get maxTracks() {
+        return session.maxTracksOf(device);
+      },
       waveform: (t) => session.waveformOf(device, t),
       play: () => session.play(device),
       stop: () => session.stop(device),
@@ -476,6 +522,11 @@ export class SceneSession {
     return port?.channels ?? 2;
   }
 
+  /** The most tracks `device` can have, from its descriptor (1 for a device with no track count). */
+  maxTracksOf(device: string): number {
+    return this.descriptorOf(device)?.configs.find((c) => c.key === TRACK_COUNT_KEY)?.max ?? 1;
+  }
+
   /** Push one track's saved state to the engine — the per-track control seam. Shared by the live track
    *  setters and {@link applyTrackState} (re-apply after a recompile resets the recorder). */
   #sendTrack(device: string, track: number, t: TrackUi): void {
@@ -524,9 +575,9 @@ export class SceneSession {
   /** Change a computer's track count: rewrite its `track_count` config, resize the persisted track
    *  model, then hot-swap (a structural rebuild) and re-apply the track state. */
   setTrackCount(device: string, count: number): void {
-    const n = Math.max(1, Math.round(count));
+    const n = Math.max(1, Math.min(this.maxTracksOf(device), Math.round(count)));
     this.proposeTopology(`resize ${device} tracks`, (scene) => {
-      setSceneConfig(scene, device, "track_count", n);
+      setSceneConfig(scene, device, TRACK_COUNT_KEY, n);
       resizeTracks(scene, device, n, this.sendsOf(device));
     });
   }
@@ -560,19 +611,36 @@ export class SceneSession {
   }
 
   save(): void {
-    saveScene(this.scene);
+    try {
+      saveScene(this.scene);
+    } catch (err) {
+      const full = err instanceof DOMException && err.name === "QuotaExceededError";
+      this.notice = `Your scene wasn't saved: ${full ? "the browser's storage is full" : err}.`;
+      this.status = "scene not saved";
+      return;
+    }
+    this.notice = "";
     this.status = "scene saved";
   }
 
-  // Load the saved scene (if any) into the session + engine. Returns whether a scene was loaded, so the
+  // Load the saved scene (if any) into the session + engine. A save that can't be read, or that the engine
+  // refuses, leaves the current scene playing and says why. Returns whether a scene was submitted, so the
   // view root can resync its own view state (e.g. the current space) to the new scene's spaces.
   load(): boolean {
-    const loaded = loadScene();
-    if (!loaded) {
+    const saved = loadScene();
+    if (!saved) {
       this.status = "no saved scene";
       return false;
     }
-    this.replaceTopology("load scene", loaded);
+    const failed = (why: string): void => {
+      this.notice = `Your saved scene can't be loaded: ${why}. The current scene is unchanged.`;
+    };
+    if (!saved.scene) {
+      failed(saved.problem);
+      return false;
+    }
+    this.notice = "";
+    this.replaceTopology("load scene", saved.scene, failed);
     return true;
   }
 
@@ -580,14 +648,49 @@ export class SceneSession {
     this.proposeTopology("reload scene", () => {});
   }
 
+  // The engine reported an error. Before it is ready, that means it refused to start: if that was the
+  // saved scene's doing, start again on the fallback scene; with nothing left to try, say so.
+  async #engineError(message: string, onReady: OnReady): Promise<void> {
+    if (this.ready || this.#disposed) return;
+    const fallback = this.#fallback;
+    this.#fallback = null;
+    this.#releaseEngine();
+    if (!fallback) {
+      this.notice = `The engine couldn't start: ${message}. Reload the page to try again.`;
+      return;
+    }
+    this.notice = savedSceneNotice(message);
+    this.scene = fallback;
+    this.#heldMoves.clear();
+    this.started = false;
+    await this.start(onReady);
+    if (this.#resumeRequested) await this.resume();
+  }
+
+  // The engine is live on the current scene: adopt what it reports and match it to the saved state.
+  #engineReady(r: ReadyMessage, send: (msg: ControlMessage) => void): void {
+    this.#fallback = null; // the initial scene builds
+    this.catalog = r.catalog;
+    this.cables = r.cables;
+    this.losses = r.losses;
+    this.deviceDescriptors = r.deviceDescriptors;
+    this.latencyMs = r.signalPathLatencyMs;
+    this.send = send;
+    this.ready = true;
+    // The orchestrator needs `send` + the storage client (created in `start`).
+    if (this.#storage) this.#daw = new DawController(send, this.#storage);
+    this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
+    this.#heldMoves.settle(send, this.paramValues);
+    this.applyTrackState(); // match the fresh recorder to the scene's track model
+    this.#refreshAllWaveforms(); // show any takes already on disk
+  }
+
   // Bring the engine up: instantiate the worklet with the current patch + monitor volume, wire the
   // streaming callbacks to this session's state, and on `ready` seed the param values. The engine is
   // built from the patch and already sits at them, so only knobs moved since then are sent. Leaves the
   // AudioContext **suspended** — call `resume()` from a user gesture to hear anything. `onReady` lets the
   // view root finish bring-up with its own view-side pieces (e.g. the scene view requests Web MIDI there).
-  async start(
-    onReady: (r: ReadyMessage, send: (msg: ControlMessage) => void) => void,
-  ): Promise<void> {
+  async start(onReady: OnReady): Promise<void> {
     if (this.started || this.#disposed) return;
     this.started = true;
     // The OPFS storage worker owns the take files (sync access handles need a Worker). Create it once
@@ -656,20 +759,9 @@ export class SceneSession {
               ?.recordStopped(device, track, header)
               .then(() => this.#refreshWaveform(device, track));
           },
+          onError: (message) => void this.#engineError(message, onReady),
           onReady: (r: ReadyMessage, sendFn) => {
-            this.catalog = r.catalog;
-            this.cables = r.cables;
-            this.losses = r.losses;
-            this.deviceDescriptors = r.deviceDescriptors;
-            this.latencyMs = r.signalPathLatencyMs;
-            this.send = sendFn;
-            this.ready = true;
-            // The orchestrator needs `send` + the storage client (created in `start`).
-            if (this.#storage) this.#daw = new DawController(sendFn, this.#storage);
-            this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
-            this.#heldMoves.settle(sendFn, this.paramValues);
-            this.applyTrackState(); // match the fresh recorder to the scene's track model
-            this.#refreshAllWaveforms(); // show any takes already on disk
+            this.#engineReady(r, sendFn);
             onReady(r, sendFn);
           },
         },

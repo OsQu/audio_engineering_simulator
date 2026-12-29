@@ -1434,8 +1434,10 @@ fn every_config_rejects_bad_values() {
                 assert!(
                     matches!(
                         &err,
-                        BuildError::ConfigOutOfRange { device, key, .. }
-                        | BuildError::ConfigNotAnOption { device, key, .. }
+                        BuildError::Value(
+                            ValueError::ConfigOutOfRange { device, key, .. }
+                            | ValueError::ConfigNotAnOption { device, key, .. }
+                        )
                             if device == "x" && *key == c.key
                     ),
                     "{} {} = {bad}: {err:?}",
@@ -1506,7 +1508,7 @@ fn a_selector_rejects_a_value_it_does_not_offer() {
         patch.devices[0].config = vec![config("preset", value)];
         let err = build_patch(&patch, BLOCK_LEN, rate(), 0).unwrap_err();
         assert!(
-            matches!(err, BuildError::ConfigNotAnOption { .. }),
+            matches!(err, BuildError::Value(ValueError::ConfigNotAnOption { .. })),
             "got {err:?}"
         );
     }
@@ -1545,7 +1547,7 @@ fn every_param_rejects_bad_values() {
                 assert!(
                     matches!(
                         &err,
-                        BuildError::ParamOutOfRange { device, param, .. }
+                        BuildError::Value(ValueError::ParamOutOfRange { device, param, .. })
                             if device == "x" && *param == p.id
                     ),
                     "{} {} = {bad}: {err:?}",
@@ -1601,7 +1603,7 @@ fn bad_cable_values_are_errors() {
             assert!(
                 matches!(
                     &err,
-                    BuildError::CableOutOfRange { from, to, quantity, .. }
+                    BuildError::Value(ValueError::CableOutOfRange { from, to, quantity, .. })
                         if *from == ends.from && *to == ends.to && *quantity == expected
                 ),
                 "R {resistance_ohms}, C {capacitance_farads}: {err:?}"

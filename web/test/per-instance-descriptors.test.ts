@@ -61,8 +61,8 @@ function computer(sends: number, tracks: number): DeviceDescriptor {
     ],
     readouts: [],
     configs: [
-      { key: "usb_sends", label: "USB sends", kind: "toggle", default: 2 },
-      { key: "track_count", label: "Tracks", kind: "toggle", default: 1 },
+      { key: "usb_sends", label: "USB sends", kind: "count", min: 1, max: 32, default: 2 },
+      { key: "track_count", label: "Tracks", kind: "count", min: 1, max: 64, default: 1 },
     ],
   } as DeviceDescriptor;
 }

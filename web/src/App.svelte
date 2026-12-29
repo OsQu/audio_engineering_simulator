@@ -14,7 +14,7 @@
   import { SceneSession } from "./session.svelte";
   import { PatchController } from "./patch-controller.svelte";
   import type { Connection, DeviceInstance } from "./scene";
-  import { defaultScene, loadScene } from "./scene-store";
+  import { openingScene } from "./scene-store";
   import type { PlacementPreview } from "./effective-placement";
   import {
     deviceById,
@@ -48,6 +48,7 @@
   import Cable from "./widgets/Cable.svelte";
   import CableInspector from "./widgets/CableInspector.svelte";
   import FloatingWindow from "./widgets/FloatingWindow.svelte";
+  import Notice from "./widgets/Notice.svelte";
   import Vu from "./widgets/Vu.svelte";
   import WorldView from "./widgets/WorldView.svelte";
   import type { WorldApi } from "./world-api";
@@ -78,7 +79,12 @@
     session?: SceneSession;
   }
 
-  let { session = new SceneSession(loadScene() ?? defaultScene()) }: Props = $props();
+  function openStudio(): SceneSession {
+    const { scene, ...options } = openingScene();
+    return new SceneSession(scene, options);
+  }
+
+  let { session = openStudio() }: Props = $props();
 
   // Tear the session's engine, storage worker and MIDI binding down when this view unmounts (a switch
   // to the workbench) — otherwise its AudioContext keeps sounding behind the next view.
@@ -116,6 +122,11 @@
   // The space (room) currently shown; switching changes the rendered/interactable set.
   // svelte-ignore state_referenced_locally
   let currentSpace = $state(session.scene.ui.spaces[0]?.id ?? "");
+  // A replaced scene (a load, or the default one standing in for a broken save) may not have that room.
+  $effect(() => {
+    const { spaces } = scene.ui;
+    if (!spaces.some((s) => s.id === currentSpace)) currentSpace = spaces[0]?.id ?? "";
+  });
   // The view within the current space: one of the four wall elevations, or the top-down floor plan.
   let currentView = $state<Wall | "top">("front");
   // The wall currently in elevation, or null in the top view.
@@ -673,6 +684,7 @@
       </details>
     {/if}
   </header>
+  <Notice {session} />
 
   {#if session.ready}
     <div class="stage">
