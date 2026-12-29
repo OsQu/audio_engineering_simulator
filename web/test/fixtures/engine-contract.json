@@ -983,7 +983,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 0
+          }
         },
         {
           "id": 9,
@@ -992,7 +996,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 1
+          }
         },
         {
           "id": 10,
@@ -1001,7 +1009,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 2
+          }
         },
         {
           "id": 11,
@@ -1010,7 +1022,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 3
+          }
         },
         {
           "id": 12,
@@ -1019,7 +1035,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 4
+          }
         },
         {
           "id": 13,
@@ -1028,7 +1048,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 5
+          }
         },
         {
           "id": 14,
@@ -1037,7 +1061,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 6
+          }
         },
         {
           "id": 15,
@@ -1046,7 +1074,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 7
+          }
         },
         {
           "id": 16,
@@ -1055,7 +1087,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 8
+          }
         },
         {
           "id": 17,
@@ -1064,7 +1100,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 9
+          }
         },
         {
           "id": 18,
@@ -1073,7 +1113,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 10
+          }
         },
         {
           "id": 19,
@@ -1082,7 +1126,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 11
+          }
         },
         {
           "id": 20,
@@ -1091,7 +1139,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 12
+          }
         },
         {
           "id": 21,
@@ -1100,7 +1152,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 13
+          }
         },
         {
           "id": 22,
@@ -1109,7 +1165,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 0
+          }
         },
         {
           "id": 23,
@@ -1118,7 +1178,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 1
+          }
         },
         {
           "id": 24,
@@ -1127,7 +1191,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 2
+          }
         },
         {
           "id": 25,
@@ -1136,7 +1204,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 3
+          }
         },
         {
           "id": 26,
@@ -1145,7 +1217,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 4
+          }
         },
         {
           "id": 27,
@@ -1154,7 +1230,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 5
+          }
         },
         {
           "id": 28,
@@ -1163,7 +1243,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 6
+          }
         },
         {
           "id": 29,
@@ -1172,7 +1256,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 7
+          }
         },
         {
           "id": 30,
@@ -1181,7 +1269,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 8
+          }
         },
         {
           "id": 31,
@@ -1190,7 +1282,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 9
+          }
         },
         {
           "id": 32,
@@ -1199,7 +1295,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 10
+          }
         },
         {
           "id": 33,
@@ -1208,7 +1308,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 11
+          }
         },
         {
           "id": 34,
@@ -1217,7 +1321,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 12
+          }
         },
         {
           "id": 35,
@@ -1226,7 +1334,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 13
+          }
         },
         {
           "id": 36,
@@ -1235,7 +1347,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 0
+          }
         },
         {
           "id": 37,
@@ -1244,7 +1360,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 1
+          }
         },
         {
           "id": 38,
@@ -1253,7 +1373,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 2
+          }
         },
         {
           "id": 39,
@@ -1262,7 +1386,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 3
+          }
         },
         {
           "id": 40,
@@ -1271,7 +1399,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 4
+          }
         },
         {
           "id": 41,
@@ -1280,7 +1412,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 5
+          }
         },
         {
           "id": 42,
@@ -1289,7 +1425,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 6
+          }
         },
         {
           "id": 43,
@@ -1298,7 +1438,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 7
+          }
         },
         {
           "id": 44,
@@ -1307,7 +1451,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 8
+          }
         },
         {
           "id": 45,
@@ -1316,7 +1464,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 9
+          }
         },
         {
           "id": 46,
@@ -1325,7 +1477,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 10
+          }
         },
         {
           "id": 47,
@@ -1334,7 +1490,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 11
+          }
         },
         {
           "id": 48,
@@ -1343,7 +1503,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 12
+          }
         },
         {
           "id": 49,
@@ -1352,7 +1516,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 2,
+            "output": 13
+          }
         },
         {
           "id": 50,
@@ -1361,7 +1529,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 0
+          }
         },
         {
           "id": 51,
@@ -1370,7 +1542,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 1
+          }
         },
         {
           "id": 52,
@@ -1379,7 +1555,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 2
+          }
         },
         {
           "id": 53,
@@ -1388,7 +1568,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 3
+          }
         },
         {
           "id": 54,
@@ -1397,7 +1581,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 4
+          }
         },
         {
           "id": 55,
@@ -1406,7 +1594,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 5
+          }
         },
         {
           "id": 56,
@@ -1415,7 +1607,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 6
+          }
         },
         {
           "id": 57,
@@ -1424,7 +1620,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 7
+          }
         },
         {
           "id": 58,
@@ -1433,7 +1633,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 8
+          }
         },
         {
           "id": 59,
@@ -1442,7 +1646,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 9
+          }
         },
         {
           "id": 60,
@@ -1451,7 +1659,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 10
+          }
         },
         {
           "id": 61,
@@ -1460,7 +1672,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 11
+          }
         },
         {
           "id": 62,
@@ -1469,7 +1685,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 12
+          }
         },
         {
           "id": 63,
@@ -1478,7 +1698,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 3,
+            "output": 13
+          }
         },
         {
           "id": 64,
@@ -1487,7 +1711,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 0
+          }
         },
         {
           "id": 65,
@@ -1496,7 +1724,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 1
+          }
         },
         {
           "id": 66,
@@ -1505,7 +1737,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 2
+          }
         },
         {
           "id": 67,
@@ -1514,7 +1750,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 3
+          }
         },
         {
           "id": 68,
@@ -1523,7 +1763,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 4
+          }
         },
         {
           "id": 69,
@@ -1532,7 +1776,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 5
+          }
         },
         {
           "id": 70,
@@ -1541,7 +1789,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 6
+          }
         },
         {
           "id": 71,
@@ -1550,7 +1802,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 7
+          }
         },
         {
           "id": 72,
@@ -1559,7 +1815,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 8
+          }
         },
         {
           "id": 73,
@@ -1568,7 +1828,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 9
+          }
         },
         {
           "id": 74,
@@ -1577,7 +1841,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 10
+          }
         },
         {
           "id": 75,
@@ -1586,7 +1854,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 11
+          }
         },
         {
           "id": 76,
@@ -1595,7 +1867,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 12
+          }
         },
         {
           "id": 77,
@@ -1604,7 +1880,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 4,
+            "output": 13
+          }
         },
         {
           "id": 78,
@@ -1613,7 +1893,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 0
+          }
         },
         {
           "id": 79,
@@ -1622,7 +1906,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 1
+          }
         },
         {
           "id": 80,
@@ -1631,7 +1919,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 2
+          }
         },
         {
           "id": 81,
@@ -1640,7 +1932,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 3
+          }
         },
         {
           "id": 82,
@@ -1649,7 +1945,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 4
+          }
         },
         {
           "id": 83,
@@ -1658,7 +1958,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 5
+          }
         },
         {
           "id": 84,
@@ -1667,7 +1971,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 6
+          }
         },
         {
           "id": 85,
@@ -1676,7 +1984,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 7
+          }
         },
         {
           "id": 86,
@@ -1685,7 +1997,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 8
+          }
         },
         {
           "id": 87,
@@ -1694,7 +2010,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 9
+          }
         },
         {
           "id": 88,
@@ -1703,7 +2023,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 10
+          }
         },
         {
           "id": 89,
@@ -1712,7 +2036,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 11
+          }
         },
         {
           "id": 90,
@@ -1721,7 +2049,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 12
+          }
         },
         {
           "id": 91,
@@ -1730,7 +2062,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 5,
+            "output": 13
+          }
         },
         {
           "id": 92,
@@ -1739,7 +2075,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 0
+          }
         },
         {
           "id": 93,
@@ -1748,7 +2088,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 1
+          }
         },
         {
           "id": 94,
@@ -1757,7 +2101,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 2
+          }
         },
         {
           "id": 95,
@@ -1766,7 +2114,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 3
+          }
         },
         {
           "id": 96,
@@ -1775,7 +2127,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 4
+          }
         },
         {
           "id": 97,
@@ -1784,7 +2140,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 5
+          }
         },
         {
           "id": 98,
@@ -1793,7 +2153,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 6
+          }
         },
         {
           "id": 99,
@@ -1802,7 +2166,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 7
+          }
         },
         {
           "id": 100,
@@ -1811,7 +2179,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 8
+          }
         },
         {
           "id": 101,
@@ -1820,7 +2192,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 9
+          }
         },
         {
           "id": 102,
@@ -1829,7 +2205,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 10
+          }
         },
         {
           "id": 103,
@@ -1838,7 +2218,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 11
+          }
         },
         {
           "id": 104,
@@ -1847,7 +2231,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 12
+          }
         },
         {
           "id": 105,
@@ -1856,7 +2244,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 6,
+            "output": 13
+          }
         },
         {
           "id": 106,
@@ -1865,7 +2257,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 0
+          }
         },
         {
           "id": 107,
@@ -1874,7 +2270,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 1
+          }
         },
         {
           "id": 108,
@@ -1883,7 +2283,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 2
+          }
         },
         {
           "id": 109,
@@ -1892,7 +2296,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 3
+          }
         },
         {
           "id": 110,
@@ -1901,7 +2309,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 4
+          }
         },
         {
           "id": 111,
@@ -1910,7 +2322,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 5
+          }
         },
         {
           "id": 112,
@@ -1919,7 +2335,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 6
+          }
         },
         {
           "id": 113,
@@ -1928,7 +2348,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 7
+          }
         },
         {
           "id": 114,
@@ -1937,7 +2361,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 8
+          }
         },
         {
           "id": 115,
@@ -1946,7 +2374,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 9
+          }
         },
         {
           "id": 116,
@@ -1955,7 +2387,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 10
+          }
         },
         {
           "id": 117,
@@ -1964,7 +2400,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 11
+          }
         },
         {
           "id": 118,
@@ -1973,7 +2413,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 12
+          }
         },
         {
           "id": 119,
@@ -1982,7 +2426,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 7,
+            "output": 13
+          }
         },
         {
           "id": 120,
@@ -1991,7 +2439,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 0
+          }
         },
         {
           "id": 121,
@@ -2000,7 +2452,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 1
+          }
         },
         {
           "id": 122,
@@ -2009,7 +2465,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 2
+          }
         },
         {
           "id": 123,
@@ -2018,7 +2478,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 3
+          }
         },
         {
           "id": 124,
@@ -2027,7 +2491,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 4
+          }
         },
         {
           "id": 125,
@@ -2036,7 +2504,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 5
+          }
         },
         {
           "id": 126,
@@ -2045,7 +2517,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 6
+          }
         },
         {
           "id": 127,
@@ -2054,7 +2530,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 7
+          }
         },
         {
           "id": 128,
@@ -2063,7 +2543,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 8
+          }
         },
         {
           "id": 129,
@@ -2072,7 +2556,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 9
+          }
         },
         {
           "id": 130,
@@ -2081,7 +2569,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 10
+          }
         },
         {
           "id": 131,
@@ -2090,7 +2582,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 11
+          }
         },
         {
           "id": 132,
@@ -2099,7 +2595,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 12
+          }
         },
         {
           "id": 133,
@@ -2108,7 +2608,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 8,
+            "output": 13
+          }
         },
         {
           "id": 134,
@@ -2117,7 +2621,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 0
+          }
         },
         {
           "id": 135,
@@ -2126,7 +2634,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 1
+          }
         },
         {
           "id": 136,
@@ -2135,7 +2647,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 2
+          }
         },
         {
           "id": 137,
@@ -2144,7 +2660,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 3
+          }
         },
         {
           "id": 138,
@@ -2153,7 +2673,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 4
+          }
         },
         {
           "id": 139,
@@ -2162,7 +2686,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 5
+          }
         },
         {
           "id": 140,
@@ -2171,7 +2699,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 6
+          }
         },
         {
           "id": 141,
@@ -2180,7 +2712,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 7
+          }
         },
         {
           "id": 142,
@@ -2189,7 +2725,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 8
+          }
         },
         {
           "id": 143,
@@ -2198,7 +2738,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 9
+          }
         },
         {
           "id": 144,
@@ -2207,7 +2751,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 10
+          }
         },
         {
           "id": 145,
@@ -2216,7 +2764,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 11
+          }
         },
         {
           "id": 146,
@@ -2225,7 +2777,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 12
+          }
         },
         {
           "id": 147,
@@ -2234,7 +2790,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 9,
+            "output": 13
+          }
         },
         {
           "id": 148,
@@ -2243,7 +2803,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 0
+          }
         },
         {
           "id": 149,
@@ -2252,7 +2816,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 1
+          }
         },
         {
           "id": 150,
@@ -2261,7 +2829,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 2
+          }
         },
         {
           "id": 151,
@@ -2270,7 +2842,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 3
+          }
         },
         {
           "id": 152,
@@ -2279,7 +2855,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 4
+          }
         },
         {
           "id": 153,
@@ -2288,7 +2868,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 5
+          }
         },
         {
           "id": 154,
@@ -2297,7 +2881,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 6
+          }
         },
         {
           "id": 155,
@@ -2306,7 +2894,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 7
+          }
         },
         {
           "id": 156,
@@ -2315,7 +2907,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 8
+          }
         },
         {
           "id": 157,
@@ -2324,7 +2920,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 9
+          }
         },
         {
           "id": 158,
@@ -2333,7 +2933,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 10
+          }
         },
         {
           "id": 159,
@@ -2342,7 +2946,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 11
+          }
         },
         {
           "id": 160,
@@ -2351,7 +2959,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 12
+          }
         },
         {
           "id": 161,
@@ -2360,7 +2972,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 10,
+            "output": 13
+          }
         },
         {
           "id": 162,
@@ -2369,7 +2985,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 0
+          }
         },
         {
           "id": 163,
@@ -2378,7 +2998,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 1
+          }
         },
         {
           "id": 164,
@@ -2387,7 +3011,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 2
+          }
         },
         {
           "id": 165,
@@ -2396,7 +3024,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 3
+          }
         },
         {
           "id": 166,
@@ -2405,7 +3037,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 4
+          }
         },
         {
           "id": 167,
@@ -2414,7 +3050,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 5
+          }
         },
         {
           "id": 168,
@@ -2423,7 +3063,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 6
+          }
         },
         {
           "id": 169,
@@ -2432,7 +3076,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 7
+          }
         },
         {
           "id": 170,
@@ -2441,7 +3089,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 8
+          }
         },
         {
           "id": 171,
@@ -2450,7 +3102,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 9
+          }
         },
         {
           "id": 172,
@@ -2459,7 +3115,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 10
+          }
         },
         {
           "id": 173,
@@ -2468,7 +3128,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 11
+          }
         },
         {
           "id": 174,
@@ -2477,7 +3141,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 12
+          }
         },
         {
           "id": 175,
@@ -2486,7 +3154,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 11,
+            "output": 13
+          }
         },
         {
           "id": 176,
@@ -2495,7 +3167,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 0
+          }
         },
         {
           "id": 177,
@@ -2504,7 +3180,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 1
+          }
         },
         {
           "id": 178,
@@ -2513,7 +3193,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 2
+          }
         },
         {
           "id": 179,
@@ -2522,7 +3206,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 3
+          }
         },
         {
           "id": 180,
@@ -2531,7 +3219,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 4
+          }
         },
         {
           "id": 181,
@@ -2540,7 +3232,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 5
+          }
         },
         {
           "id": 182,
@@ -2549,7 +3245,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 6
+          }
         },
         {
           "id": 183,
@@ -2558,7 +3258,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 7
+          }
         },
         {
           "id": 184,
@@ -2567,7 +3271,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 8
+          }
         },
         {
           "id": 185,
@@ -2576,7 +3284,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 9
+          }
         },
         {
           "id": 186,
@@ -2585,7 +3297,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 10
+          }
         },
         {
           "id": 187,
@@ -2594,7 +3310,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 11
+          }
         },
         {
           "id": 188,
@@ -2603,7 +3323,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 12
+          }
         },
         {
           "id": 189,
@@ -2612,7 +3336,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 12,
+            "output": 13
+          }
         },
         {
           "id": 190,
@@ -2621,7 +3349,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 0
+          }
         },
         {
           "id": 191,
@@ -2630,7 +3362,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 1
+          }
         },
         {
           "id": 192,
@@ -2639,7 +3375,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 2
+          }
         },
         {
           "id": 193,
@@ -2648,7 +3388,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 3
+          }
         },
         {
           "id": 194,
@@ -2657,7 +3401,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 4
+          }
         },
         {
           "id": 195,
@@ -2666,7 +3414,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 5
+          }
         },
         {
           "id": 196,
@@ -2675,7 +3427,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 6
+          }
         },
         {
           "id": 197,
@@ -2684,7 +3440,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 7
+          }
         },
         {
           "id": 198,
@@ -2693,7 +3453,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 8
+          }
         },
         {
           "id": 199,
@@ -2702,7 +3466,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 9
+          }
         },
         {
           "id": 200,
@@ -2711,7 +3479,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 10
+          }
         },
         {
           "id": 201,
@@ -2720,7 +3492,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 11
+          }
         },
         {
           "id": 202,
@@ -2729,7 +3505,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 12
+          }
         },
         {
           "id": 203,
@@ -2738,7 +3518,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 13,
+            "output": 13
+          }
         },
         {
           "id": 204,
@@ -2953,7 +3737,8 @@
         {
           "id": 1,
           "label": "In 1 Peak",
-          "unit": "dBu"
+          "unit": "dBu",
+          "fullScaleDbu": 2.2184875
         },
         {
           "id": 2,
@@ -2963,7 +3748,8 @@
         {
           "id": 3,
           "label": "In 2 Peak",
-          "unit": "dBu"
+          "unit": "dBu",
+          "fullScaleDbu": 2.2184875
         }
       ],
       "configs": [
@@ -2991,7 +3777,41 @@
           "max": 1.0,
           "default": 0.0
         }
-      ]
+      ],
+      "matrix": {
+        "inputs": [
+          "Pre 1",
+          "Pre 2",
+          "Line 3",
+          "Line 4",
+          "Line 5",
+          "Line 6",
+          "SPDIF L",
+          "SPDIF R",
+          "DAW 1",
+          "DAW 2",
+          "DAW 3",
+          "DAW 4",
+          "DAW 5",
+          "DAW 6"
+        ],
+        "outputs": [
+          "USB 1",
+          "USB 2",
+          "USB 3",
+          "USB 4",
+          "USB 5",
+          "USB 6",
+          "USB 7",
+          "USB 8",
+          "Line 1",
+          "Line 2",
+          "Line 3",
+          "Line 4",
+          "SPDIF L",
+          "SPDIF R"
+        ]
+      }
     },
     {
       "typeId": "computer",
@@ -3010,7 +3830,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 0
+          }
         },
         {
           "id": 1,
@@ -3019,7 +3843,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 1
+          }
         }
       ],
       "ports": [
@@ -3050,52 +3878,102 @@
         {
           "id": 0,
           "label": "Send 1 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 0,
+            "measure": "peak"
+          }
         },
         {
           "id": 1,
           "label": "Send 1 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 0,
+            "measure": "rms"
+          }
         },
         {
           "id": 2,
           "label": "Send 2 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 1,
+            "measure": "peak"
+          }
         },
         {
           "id": 3,
           "label": "Send 2 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 1,
+            "measure": "rms"
+          }
         },
         {
           "id": 4,
           "label": "Track 1 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "track",
+            "lane": 0,
+            "measure": "peak"
+          }
         },
         {
           "id": 5,
           "label": "Track 1 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "track",
+            "lane": 0,
+            "measure": "rms"
+          }
         },
         {
           "id": 6,
           "label": "Return 1 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 0,
+            "measure": "peak"
+          }
         },
         {
           "id": 7,
           "label": "Return 1 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 0,
+            "measure": "rms"
+          }
         },
         {
           "id": 8,
           "label": "Return 2 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 1,
+            "measure": "peak"
+          }
         },
         {
           "id": 9,
           "label": "Return 2 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 1,
+            "measure": "rms"
+          }
         }
       ],
       "configs": [
@@ -3123,7 +4001,19 @@
           "max": 64.0,
           "default": 1.0
         }
-      ]
+      ],
+      "matrix": {
+        "inputs": ["Track 1"],
+        "outputs": ["Return 1", "Return 2"]
+      },
+      "recorder": {
+        "sampleRateHz": 48000.0,
+        "trackLevel": {
+          "min": 0.0,
+          "max": 4.0,
+          "default": 1.0
+        }
+      }
     }
   ],
   "cables": [
@@ -3220,7 +4110,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 0
+          }
         },
         {
           "id": 1,
@@ -3229,7 +4123,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 1
+          }
         },
         {
           "id": 2,
@@ -3238,7 +4136,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 2
+          }
         },
         {
           "id": 3,
@@ -3247,7 +4149,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 3
+          }
         },
         {
           "id": 4,
@@ -3256,7 +4162,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 4
+          }
         },
         {
           "id": 5,
@@ -3265,7 +4175,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 0,
+            "output": 5
+          }
         },
         {
           "id": 6,
@@ -3274,7 +4188,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 1.0
+          "default": 1.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 0
+          }
         },
         {
           "id": 7,
@@ -3283,7 +4201,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 1
+          }
         },
         {
           "id": 8,
@@ -3292,7 +4214,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 2
+          }
         },
         {
           "id": 9,
@@ -3301,7 +4227,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 3
+          }
         },
         {
           "id": 10,
@@ -3310,7 +4240,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 4
+          }
         },
         {
           "id": 11,
@@ -3319,7 +4253,11 @@
           "kind": "knob",
           "min": 0.0,
           "max": 4.0,
-          "default": 0.0
+          "default": 0.0,
+          "crosspoint": {
+            "input": 1,
+            "output": 5
+          }
         }
       ],
       "ports": [
@@ -3350,162 +4288,322 @@
         {
           "id": 0,
           "label": "Send 1 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 0,
+            "measure": "peak"
+          }
         },
         {
           "id": 1,
           "label": "Send 1 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 0,
+            "measure": "rms"
+          }
         },
         {
           "id": 2,
           "label": "Send 2 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 1,
+            "measure": "peak"
+          }
         },
         {
           "id": 3,
           "label": "Send 2 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 1,
+            "measure": "rms"
+          }
         },
         {
           "id": 4,
           "label": "Send 3 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 2,
+            "measure": "peak"
+          }
         },
         {
           "id": 5,
           "label": "Send 3 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 2,
+            "measure": "rms"
+          }
         },
         {
           "id": 6,
           "label": "Send 4 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 3,
+            "measure": "peak"
+          }
         },
         {
           "id": 7,
           "label": "Send 4 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 3,
+            "measure": "rms"
+          }
         },
         {
           "id": 8,
           "label": "Send 5 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 4,
+            "measure": "peak"
+          }
         },
         {
           "id": 9,
           "label": "Send 5 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 4,
+            "measure": "rms"
+          }
         },
         {
           "id": 10,
           "label": "Send 6 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 5,
+            "measure": "peak"
+          }
         },
         {
           "id": 11,
           "label": "Send 6 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 5,
+            "measure": "rms"
+          }
         },
         {
           "id": 12,
           "label": "Send 7 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 6,
+            "measure": "peak"
+          }
         },
         {
           "id": 13,
           "label": "Send 7 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 6,
+            "measure": "rms"
+          }
         },
         {
           "id": 14,
           "label": "Send 8 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 7,
+            "measure": "peak"
+          }
         },
         {
           "id": 15,
           "label": "Send 8 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "send",
+            "lane": 7,
+            "measure": "rms"
+          }
         },
         {
           "id": 16,
           "label": "Track 1 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "track",
+            "lane": 0,
+            "measure": "peak"
+          }
         },
         {
           "id": 17,
           "label": "Track 1 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "track",
+            "lane": 0,
+            "measure": "rms"
+          }
         },
         {
           "id": 18,
           "label": "Track 2 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "track",
+            "lane": 1,
+            "measure": "peak"
+          }
         },
         {
           "id": 19,
           "label": "Track 2 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "track",
+            "lane": 1,
+            "measure": "rms"
+          }
         },
         {
           "id": 20,
           "label": "Return 1 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 0,
+            "measure": "peak"
+          }
         },
         {
           "id": 21,
           "label": "Return 1 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 0,
+            "measure": "rms"
+          }
         },
         {
           "id": 22,
           "label": "Return 2 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 1,
+            "measure": "peak"
+          }
         },
         {
           "id": 23,
           "label": "Return 2 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 1,
+            "measure": "rms"
+          }
         },
         {
           "id": 24,
           "label": "Return 3 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 2,
+            "measure": "peak"
+          }
         },
         {
           "id": 25,
           "label": "Return 3 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 2,
+            "measure": "rms"
+          }
         },
         {
           "id": 26,
           "label": "Return 4 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 3,
+            "measure": "peak"
+          }
         },
         {
           "id": 27,
           "label": "Return 4 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 3,
+            "measure": "rms"
+          }
         },
         {
           "id": 28,
           "label": "Return 5 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 4,
+            "measure": "peak"
+          }
         },
         {
           "id": 29,
           "label": "Return 5 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 4,
+            "measure": "rms"
+          }
         },
         {
           "id": 30,
           "label": "Return 6 Peak",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 5,
+            "measure": "peak"
+          }
         },
         {
           "id": 31,
           "label": "Return 6 RMS",
-          "unit": "dBFS"
+          "unit": "dBFS",
+          "meter": {
+            "group": "return",
+            "lane": 5,
+            "measure": "rms"
+          }
         }
       ],
       "configs": [
@@ -3533,7 +4631,19 @@
           "max": 64.0,
           "default": 1.0
         }
-      ]
+      ],
+      "matrix": {
+        "inputs": ["Track 1", "Track 2"],
+        "outputs": ["Return 1", "Return 2", "Return 3", "Return 4", "Return 5", "Return 6"]
+      },
+      "recorder": {
+        "sampleRateHz": 48000.0,
+        "trackLevel": {
+          "min": 0.0,
+          "max": 4.0,
+          "default": 1.0
+        }
+      }
     }
   },
   "patch": {

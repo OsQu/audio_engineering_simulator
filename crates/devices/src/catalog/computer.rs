@@ -3,16 +3,30 @@ use engine::{BitDepth, DigitalMeter, Matrix, MultitrackRecorder, SampleRate};
 use crate::{
     ConfigKind, Connector, ParamKind, PortKind,
     catalog::{
-        descriptor::FormFactor,
+        descriptor::{FormFactor, MeterGroup, MeterMeasure},
         spec::{
-            BITS, CatalogEntry, ConfigUi, GridAxis, GridSpec, InternalEdge, MeterBank, NodeSpec,
-            PortUi, ReadoutSpec, ReadoutUi,
+            BITS, CatalogEntry, ConfigUi, GridAxis, GridSpec, InternalEdge, MeasureUi, MeterBank,
+            NodeSpec, PortUi, ReadoutSpec,
         },
     },
 };
 
 /// The computer's own digital clock (its USB audio clock), matching the interface it pairs with.
 const COMPUTER_CLOCK_HZ: f64 = 48_000.0;
+
+/// What a `DigitalMeter` reads off each lane, in its readout order.
+const PEAK_AND_RMS: &[MeasureUi] = &[
+    MeasureUi {
+        measure: MeterMeasure::Peak,
+        label: "Peak",
+        unit: "dBFS",
+    },
+    MeasureUi {
+        measure: MeterMeasure::Rms,
+        label: "RMS",
+        unit: "dBFS",
+    },
+];
 
 /// The USB **send** lanes the computer records from, written by the host to match the attached
 /// interface. The limits hold any real USB interface, with room to spare.
@@ -191,43 +205,19 @@ pub(super) const COMPUTER: CatalogEntry = CatalogEntry {
     // return/bus (node 4). Each bank's lane count derives from its meter node's readout count.
     readouts: ReadoutSpec::PerNode(&[
         MeterBank {
+            group: MeterGroup::Send,
             prefix: "Send",
-            per: &[
-                ReadoutUi {
-                    label: "Peak",
-                    unit: "dBFS",
-                },
-                ReadoutUi {
-                    label: "RMS",
-                    unit: "dBFS",
-                },
-            ],
+            per: PEAK_AND_RMS,
         },
         MeterBank {
+            group: MeterGroup::Track,
             prefix: "Track",
-            per: &[
-                ReadoutUi {
-                    label: "Peak",
-                    unit: "dBFS",
-                },
-                ReadoutUi {
-                    label: "RMS",
-                    unit: "dBFS",
-                },
-            ],
+            per: PEAK_AND_RMS,
         },
         MeterBank {
+            group: MeterGroup::Return,
             prefix: "Return",
-            per: &[
-                ReadoutUi {
-                    label: "Peak",
-                    unit: "dBFS",
-                },
-                ReadoutUi {
-                    label: "RMS",
-                    unit: "dBFS",
-                },
-            ],
+            per: PEAK_AND_RMS,
         },
     ]),
     configs: &[USB_SENDS, USB_RETURNS, TRACK_COUNT],
@@ -237,10 +227,13 @@ pub(super) const COMPUTER: CatalogEntry = CatalogEntry {
 mod tests {
     use engine::Graph;
 
-    use super::crossbar_defaults;
+    use super::{COMPUTER_CLOCK_HZ, crossbar_defaults};
     use crate::catalog::expand::instantiate;
     use crate::scene::ConfigSetting;
-    use crate::{DeviceConfig, PortDirection, describe_device, descriptors};
+    use crate::{
+        DeviceConfig, LevelRange, MeterGroup, MeterMeasure, PortDirection, describe_device,
+        descriptors,
+    };
 
     /// The crossbar default routes every track → return 0 (master), muting everything else
     /// (row-major `t·m + j`).
@@ -448,5 +441,33 @@ mod tests {
         assert_eq!(dev.readouts[16].label, "Track 1 Peak"); // after 8 sends × 2
         assert_eq!(dev.readouts[24].label, "Return 1 Peak"); // after +4 tracks × 2
         assert_eq!(dev.readouts[35].label, "Return 6 RMS");
+
+        // The same structure, as fields: what the UI reads instead of the labels.
+        let last = dev.params[23].crosspoint.expect("a crosspoint");
+        assert_eq!((last.input, last.output), (3, 5));
+        let at = |id: usize| {
+            let m = dev.readouts[id].meter.expect("a bank meter");
+            (m.group, m.lane, m.measure)
+        };
+        assert_eq!(at(0), (MeterGroup::Send, 0, MeterMeasure::Peak));
+        assert_eq!(at(16), (MeterGroup::Track, 0, MeterMeasure::Peak));
+        assert_eq!(at(24), (MeterGroup::Return, 0, MeterMeasure::Peak));
+        assert_eq!(at(35), (MeterGroup::Return, 5, MeterMeasure::Rms));
+    }
+
+    /// The recorder's facts come off the node: its own clock, and faders from silence to +12 dB (×4),
+    /// resting at unity. No other device has a recorder.
+    #[test]
+    fn only_the_computer_describes_a_recorder() {
+        for dev in descriptors() {
+            let Some(recorder) = dev.recorder else {
+                assert_ne!(dev.type_id, "computer");
+                continue;
+            };
+            assert_eq!(dev.type_id, "computer");
+            assert_eq!(recorder.sample_rate_hz, COMPUTER_CLOCK_HZ);
+            let LevelRange { min, max, default } = recorder.track_level;
+            assert_eq!((min, max, default), (0.0, 4.0, 1.0));
+        }
     }
 }

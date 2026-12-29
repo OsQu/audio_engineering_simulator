@@ -37,10 +37,14 @@
   const skin = $derived(skinFor(props.typeId));
   // makeHandle reads the (stable) props object lazily, so capture it once; untrack documents that.
   const handle = makeHandle(untrack(() => props));
-  // The two fast input-peak readouts are exposed in dBu. The device-local helper converts those to the
-  // Scarlett's calibrated dBFS LED-ring thresholds without changing the shared readout protocol.
-  const gain1Halo = $derived(scarlettGainHaloState(handle.reading(1)));
-  const gain2Halo = $derived(scarlettGainHaloState(handle.reading(3)));
+  // The two fast input-peak readouts are exposed in dBu, with the converter's full-scale point in their
+  // descriptors; the device-local helper places the Scarlett's dBFS LED-ring thresholds from that.
+  const gain1Halo = $derived(
+    scarlettGainHaloState(handle.reading(1), handle.readout(1)?.fullScaleDbu),
+  );
+  const gain2Halo = $derived(
+    scarlettGainHaloState(handle.reading(3), handle.readout(3)?.fullScaleDbu),
+  );
 
   // Physical control sizes in **mm** (the panel is laid out at 1 px/mm; the world/bench zoom scales it).
   // Set once on each face as inherited CSS vars so every Legend/Led/Jack picks a real-gear size; a few

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceDescriptor } from "../src/catalog";
 import { type FaceplateSession, faceplateProps } from "../src/faceplate-props";
+import { rustDescriptor } from "./fixtures/engine-contract";
 
 const desc: DeviceDescriptor = {
   typeId: "speaker",
@@ -43,5 +44,17 @@ describe("faceplateProps", () => {
       ["onParamInput", "spk-1", param, 0.5],
       ["onConfigInput", "spk-1", "k", 4],
     ]);
+  });
+
+  // A field a face reads is optional in its props, so leaving one out here would compile and blank the
+  // surface that needs it (the DAW mixer, the 8i6's routing).
+  it.each([
+    "computer",
+    "scarlett_8i6",
+  ])("hands every descriptor field of %s to its face", (typeId) => {
+    const { formFactor: _, ...fields } = rustDescriptor(typeId);
+    expect(faceplateProps({} as FaceplateSession, "d", rustDescriptor(typeId))).toMatchObject(
+      fields,
+    );
   });
 });

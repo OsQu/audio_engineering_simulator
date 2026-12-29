@@ -3,10 +3,13 @@
 
 use std::borrow::Cow;
 
-use super::descriptor::{ConfigKind, Connector, FormFactor, ParamKind, ParamTaper, PortKind};
+use super::descriptor::{
+    ConfigKind, Connector, Crosspoint, FormFactor, MatrixDescriptor, MeterGroup, MeterMeasure,
+    MeterPoint, ParamKind, ParamTaper, PortKind, ReadoutDescriptor,
+};
 use crate::assets::{AssetBuildError, BuildContext};
 use crate::scene::ConfigSetting;
-use engine::{InputPort, Node, OutputPort, ParamId};
+use engine::{DawFace, InputPort, Node, OutputPort, ParamId, Volts, volts_to_dbu};
 
 /// A device's **structural config** at build time — the `(key → scalar)` view a catalog node builder
 /// reads to select which node/impedance to construct (e.g. a preamp's `"inst1"` hi-Z toggle). Wraps
@@ -75,6 +78,8 @@ pub(super) struct NodeFace {
     pub(super) outputs: Vec<OutputPort>,
     pub(super) params: Vec<engine::ParamDecl>,
     pub(super) readouts: Vec<engine::ReadoutDecl>,
+    /// The node's DAW facts, if it is a recorder.
+    pub(super) daw: Option<DawFace>,
 }
 
 pub(super) type NodeFaceBuilder = fn(&DeviceConfig) -> NodeFace;
@@ -183,7 +188,7 @@ pub(super) struct ParamGroup {
 /// matrix has 196 crosspoints — infeasible as static `ParamUi`s). Row-major (input outer, output
 /// inner), matching [`Matrix`](engine::Matrix)'s crosspoint id order. The generated entries are the **last ungrouped**
 /// exposed params, so a device using a grid must make its `Matrix` the *last param-contributing node*;
-/// the web focus surface renders them as a grid, deriving rows/cols from the `" → "` labels.
+/// each one's descriptor names its cell ([`Crosspoint`]), so the UI never reads the labels.
 pub(super) struct GridSpec {
     /// Input (row) axis, in matrix input order.
     pub(super) inputs: GridAxis,
@@ -216,21 +221,31 @@ impl GridAxis {
 }
 
 impl GridSpec {
-    /// The generated `"{input} → {output}"` labels, row-major — one per crosspoint, in matrix
-    /// crosspoint id order.
-    pub(super) fn labels(&self, n_in: usize, m_out: usize) -> Vec<String> {
-        self.inputs
-            .names(n_in)
-            .iter()
-            .flat_map(move |i| {
-                self.outputs
-                    .names(m_out)
-                    .iter()
-                    .map(move |o| format!("{i} → {o}"))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+    /// The matrix's axis names, for a matrix of `n_in` inputs and `m_out` outputs.
+    pub(super) fn matrix(&self, n_in: usize, m_out: usize) -> MatrixDescriptor {
+        let owned = |axis: &GridAxis, count| {
+            axis.names(count)
+                .into_iter()
+                .map(Cow::into_owned)
+                .collect::<Vec<_>>()
+        };
+        MatrixDescriptor {
+            inputs: owned(&self.inputs, n_in),
+            outputs: owned(&self.outputs, m_out),
+        }
     }
+}
+
+/// Every cell of `matrix` with its `"{input} → {output}"` label, row-major — one per crosspoint, in
+/// matrix crosspoint id order.
+pub(super) fn crosspoints(matrix: &MatrixDescriptor) -> Vec<(String, Crosspoint)> {
+    let mut cells = Vec::with_capacity(matrix.inputs.len() * matrix.outputs.len());
+    for (input, i) in (0u32..).zip(&matrix.inputs) {
+        for (output, o) in (0u32..).zip(&matrix.outputs) {
+            cells.push((format!("{i} → {o}"), Crosspoint { input, output }));
+        }
+    }
+    cells
 }
 
 pub(super) struct PortUi {
@@ -242,52 +257,83 @@ pub(super) struct PortUi {
 pub(super) struct ReadoutUi {
     pub(super) label: &'static str,
     pub(super) unit: &'static str,
+    /// For a dBu reading ahead of an AD converter: that converter's reference, the peak volts at
+    /// digital full scale. Author it from the constant the converter is built with.
+    pub(super) full_scale: Option<Volts>,
 }
 
-/// One per-lane meter bank: `"{prefix} {lane} {measure}"` for each lane × each `per` measure. A
-/// metering node (a `DigitalMeter`) contributes one bank; its lane count is *derived* from that
-/// node's exposed-readout count ÷ `per.len()`, so a config-driven meter (whose lane count isn't a
-/// port total — e.g. the DAW's per-*track* meter) labels correctly without a separate count source.
+/// One quantity a metering node reports for each lane.
+pub(super) struct MeasureUi {
+    pub(super) measure: MeterMeasure,
+    pub(super) label: &'static str,
+    pub(super) unit: &'static str,
+}
+
+/// One per-lane meter bank: a readout labelled `"{prefix} {lane} {measure}"` for each lane × each
+/// `per` measure. A metering node (a `DigitalMeter`) contributes one bank; its lane count is *derived*
+/// from that node's exposed-readout count ÷ `per.len()`, so a config-driven meter (whose lane count
+/// isn't a port total — e.g. the DAW's per-*track* meter) sizes correctly without a separate count
+/// source.
 pub(super) struct MeterBank {
+    pub(super) group: MeterGroup,
     pub(super) prefix: &'static str,
-    pub(super) per: &'static [ReadoutUi],
+    pub(super) per: &'static [MeasureUi],
 }
 
-/// How a device's exposed readouts are labeled.
+impl MeterBank {
+    /// The bank's readouts for `lanes` lanes, lane-major. Ids are assigned by the caller.
+    fn describe(&self, lanes: usize) -> impl Iterator<Item = ReadoutDescriptor> + '_ {
+        (0..lanes).flat_map(move |lane| {
+            self.per.iter().map(move |m| ReadoutDescriptor {
+                id: 0,
+                label: format!("{} {} {}", self.prefix, lane + 1, m.label),
+                unit: m.unit.into(),
+                meter: Some(MeterPoint {
+                    group: self.group,
+                    lane: lane as u32,
+                    measure: m.measure,
+                }),
+                full_scale_dbu: None,
+            })
+        })
+    }
+}
+
+/// How a device's exposed readouts are described.
 pub(super) enum ReadoutSpec {
-    /// Hand-authored labels, one per exposed readout, in exposed order.
+    /// Hand-authored, one per exposed readout, in exposed order.
     Static(&'static [ReadoutUi]),
     /// One **meter bank per metering node**, in node order (matching the exposed readouts' node
-    /// order). Each bank labels `"{prefix} {lane} {measure}"`; a device with a send meter, a per-track
-    /// meter, and a return meter lists three banks (`Send`s, `Track`s, `Return`s).
+    /// order). A device with a send meter, a per-track meter, and a return meter lists three banks.
     PerNode(&'static [MeterBank]),
 }
 
 impl ReadoutSpec {
-    /// The readout UIs, in exposed order. `node_readout_counts` is the number of exposed readouts each
-    /// **metering node** contributes, in node order — a [`PerNode`](ReadoutSpec::PerNode) bank pairs
-    /// with the node at its position and sizes itself from that count ÷ `per.len()`.
-    pub(super) fn label(&self, node_readout_counts: &[usize]) -> Vec<(String, String)> {
-        match self {
+    /// The readout descriptors, in exposed order (a readout's id is its position).
+    /// `node_readout_counts` is the number of exposed readouts each **metering node** contributes, in
+    /// node order — a [`PerNode`](ReadoutSpec::PerNode) bank pairs with the node at its position and
+    /// sizes itself from that count ÷ `per.len()`.
+    pub(super) fn describe(&self, node_readout_counts: &[usize]) -> Vec<ReadoutDescriptor> {
+        let mut readouts: Vec<ReadoutDescriptor> = match self {
             ReadoutSpec::Static(uis) => uis
                 .iter()
-                .map(|ui| (ui.label.into(), ui.unit.into()))
+                .map(|ui| ReadoutDescriptor {
+                    id: 0,
+                    label: ui.label.into(),
+                    unit: ui.unit.into(),
+                    meter: None,
+                    full_scale_dbu: ui.full_scale.map(volts_to_dbu),
+                })
                 .collect(),
             ReadoutSpec::PerNode(banks) => banks
                 .iter()
                 .zip(node_readout_counts)
-                .flat_map(|(bank, &node_count)| {
-                    let lanes = node_count / bank.per.len().max(1);
-                    (1..=lanes).flat_map(move |lane| {
-                        bank.per.iter().map(move |t| {
-                            (
-                                format!("{} {} {}", bank.prefix, lane, t.label),
-                                t.unit.into(),
-                            )
-                        })
-                    })
-                })
+                .flat_map(|(bank, &count)| bank.describe(count / bank.per.len().max(1)))
                 .collect(),
+        };
+        for (id, readout) in (0u32..).zip(&mut readouts) {
+            readout.id = id;
         }
+        readouts
     }
 }

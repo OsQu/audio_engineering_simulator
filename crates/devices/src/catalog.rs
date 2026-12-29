@@ -63,9 +63,10 @@ mod vu_meter;
 mod tests;
 
 pub use descriptor::{
-    ConfigDescriptor, ConfigKind, ConfigOption, Connector, DeviceDescriptor, ParamDescriptor,
-    ParamKind, ParamTaper, PortDescriptor, PortDirection, PortDomain, PortKind,
-    connectors_compatible,
+    ConfigDescriptor, ConfigKind, ConfigOption, Connector, Crosspoint, DeviceDescriptor,
+    LevelRange, MatrixDescriptor, MeterGroup, MeterMeasure, MeterPoint, ParamDescriptor, ParamKind,
+    ParamTaper, PortDescriptor, PortDirection, PortDomain, PortKind, ReadoutDescriptor,
+    RecorderDescriptor, connectors_compatible,
 };
 pub use expand::{
     BuiltDevice, config_descriptors, describe_device, descriptors, instantiate_described,

@@ -25,7 +25,7 @@ mod transport;
 mod wav;
 
 pub use byte_ring::ByteRing;
-pub use daw::DawControl;
+pub use daw::{DawControl, DawFace};
 pub use dsp::Biquad;
 pub use electrical::{
     Cable, Farads, InputZ, Ohms, OnePole, OutputZ, PhantomLoad, PhantomSupply, Thevenin,

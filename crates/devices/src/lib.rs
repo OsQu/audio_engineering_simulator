@@ -21,9 +21,10 @@ pub use assets::{AssetBuildError, BuildContext, SoundFontBankLibrary};
 pub use build::{BuildError, BuiltScene, ValueError, build_patch, build_patch_with_assets};
 pub use cables::{CableType, cable_matches_connectors, cable_types};
 pub use catalog::{
-    BuiltDevice, ConfigDescriptor, ConfigKind, ConfigOption, Connector, DeviceConfig,
-    DeviceDescriptor, ParamDescriptor, ParamKind, ParamTaper, PortDescriptor, PortDirection,
-    PortDomain, PortKind, connectors_compatible, describe_device, descriptors,
+    BuiltDevice, ConfigDescriptor, ConfigKind, ConfigOption, Connector, Crosspoint, DeviceConfig,
+    DeviceDescriptor, LevelRange, MatrixDescriptor, MeterGroup, MeterMeasure, MeterPoint,
+    ParamDescriptor, ParamKind, ParamTaper, PortDescriptor, PortDirection, PortDomain, PortKind,
+    ReadoutDescriptor, RecorderDescriptor, connectors_compatible, describe_device, descriptors,
 };
 pub use scene::{
     CableSpec, ConfigSetting, Connection, DeviceInstance, ParamSetting, Patch, PortRef,

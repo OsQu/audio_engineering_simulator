@@ -27,6 +27,38 @@ export interface DeviceDescriptor {
   /** Structural config choices (e.g. a preamp's INST/hi-Z or an instrument preset), whose change
    *  triggers a rebuild. Empty for a device with no structural options. */
   configs: ConfigDescriptor[];
+  /** The routing matrix, whose cells are the params carrying a {@link ParamDescriptor.crosspoint}.
+   *  Absent for a device without one. */
+  matrix?: MatrixDescriptor;
+  /** The multitrack recorder. Absent for a device that isn't a DAW. */
+  recorder?: RecorderDescriptor;
+}
+
+/** A routing matrix's axes: one display name per input and per output, in matrix order. */
+export interface MatrixDescriptor {
+  inputs: string[];
+  outputs: string[];
+}
+
+/** The matrix cell a param is the gain of, as indices into the {@link MatrixDescriptor}'s axes. */
+export interface Crosspoint {
+  input: number;
+  output: number;
+}
+
+/** What a DAW's recorder runs at. Its track faders are driven over the DAW seam, not as params, so
+ *  their range is published here. */
+export interface RecorderDescriptor {
+  /** The device's own digital rate — what the playhead and take lengths count in. */
+  sampleRateHz: number;
+  trackLevel: LevelRange;
+}
+
+/** The range of a linear gain, and the value it starts at. */
+export interface LevelRange {
+  min: number;
+  max: number;
+  default: number;
 }
 
 /** One structural config option: a key, a UI label, the control kind, and the value the device builds
@@ -81,6 +113,8 @@ export interface ParamDescriptor {
   min: number;
   max: number;
   default: number;
+  /** The routing-matrix cell this param is the gain of; absent for any other param. */
+  crosspoint?: Crosspoint;
 }
 
 /** One port: direction + carrier domain (engine truth) + UI label and connector kind. */
@@ -115,7 +149,27 @@ export interface ReadoutDescriptor {
   label: string;
   /** Unit string for the reading ("VU", "dBu", "dBFS"). */
   unit: string;
+  /** Which lane of which meter bank this reads; absent for a reading outside a per-lane bank. */
+  meter?: MeterPoint;
+  /** For a dBu reading taken ahead of an AD converter: the reading at which that converter reaches
+   *  full scale (0 dBFS). Absent for every other reading. */
+  fullScaleDbu?: number;
 }
+
+/** A readout's place in a device's per-lane metering. */
+export interface MeterPoint {
+  group: MeterGroup;
+  /** Zero-based lane within the group. */
+  lane: number;
+  measure: MeterMeasure;
+}
+
+/** The lanes a meter bank measures: a DAW's inputs from its interface, its tracks (after their
+ *  faders), or its outputs back to the interface. */
+export type MeterGroup = "send" | "track" | "return";
+
+/** What a level meter measures of its lane. */
+export type MeterMeasure = "peak" | "rms";
 
 /** Suggested control widget. */
 export type ParamKind = "knob" | "fader" | "switch";

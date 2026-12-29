@@ -1623,11 +1623,10 @@ fn every_param_rejects_bad_values() {
     );
     for desc in crate::descriptors() {
         // The 8i6's 196 matrix crosspoints share one range; its first and last stand for the rest.
-        let crosspoint = |label: &str| label.contains(" → ");
-        let first = desc.params.iter().position(|p| crosspoint(&p.label));
-        let last = desc.params.iter().rposition(|p| crosspoint(&p.label));
+        let first = desc.params.iter().position(|p| p.crosspoint.is_some());
+        let last = desc.params.iter().rposition(|p| p.crosspoint.is_some());
         for (i, p) in desc.params.iter().enumerate() {
-            if crosspoint(&p.label) && Some(i) != first && Some(i) != last {
+            if p.crosspoint.is_some() && Some(i) != first && Some(i) != last {
                 continue;
             }
             for bad in bad_values(p.min, p.max) {

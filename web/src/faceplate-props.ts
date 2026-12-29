@@ -23,6 +23,8 @@ export function faceplateProps(session: FaceplateSession, device: string, desc: 
     ports: desc.ports,
     readouts: desc.readouts,
     configs: desc.configs,
+    matrix: desc.matrix,
+    recorder: desc.recorder,
     valueFor: (id) => session.paramValue(device, desc, id),
     readingFor: (id) => session.readingFor(device, id),
     onParam: (p, v) => session.onParamInput(device, p, v),
