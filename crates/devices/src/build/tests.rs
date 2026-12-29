@@ -390,6 +390,14 @@ fn playable_loop_closes_through_the_computer() {
     );
 }
 
+/// The signal-path latency `patch` reports once built, in analog samples.
+fn latency(patch: &Patch) -> f64 {
+    build_patch(patch, BLOCK_LEN, rate(), 0)
+        .expect("builds")
+        .schedule()
+        .group_delay_samples()
+}
+
 /// The reported latency is the path the sound takes, not the sum of the 8i6's ten converters. Each FIR
 /// adds (161 − 1)/2 = 80 analog samples. Direct: AD + DA = 160. With a computer patched in, the round
 /// trip adds its one block: 160 + 384 = 544.
@@ -407,18 +415,73 @@ fn latency_follows_the_path_through_the_8i6() {
             port: 0,
         },
     };
-    let latency = |patch: &Patch| {
-        build_patch(patch, BLOCK_LEN, rate(), 0)
-            .expect("builds")
-            .schedule()
-            .group_delay_samples()
-    };
     assert!((latency(&patch) - 160.0).abs() < 1e-9);
 
     patch.devices.push(computer_8x6("computer"));
     patch.connections.push(conn("if", 0, "computer", 0));
     patch.connections.push(conn("computer", 0, "if", 7));
     assert!((latency(&patch) - 544.0).abs() < 1e-9);
+}
+
+/// Miking a monitor doesn't change when the mic first reaches the speaker. The mic runs into the 8i6,
+/// which feeds a monitor (Line Out 1) and the tapped speaker (Line Out 2, so the tap is off the
+/// acoustic loop): AD + DA = 80 + 80 = 160 with and without the monitor's air reaching the mic,
+/// whichever input the mic is on.
+#[test]
+fn an_acoustic_loop_beside_the_tap_adds_no_latency() {
+    for input in 0..2 {
+        let mut patch = Patch {
+            devices: vec![
+                device("mic", "dynamic_mic"),
+                device("if", "scarlett_8i6"),
+                device("mon", "powered_monitor"),
+                device("spk", "speaker"),
+            ],
+            connections: vec![
+                conn("mic", 0, "if", input),
+                conn("if", 2, "mon", 0),
+                conn("if", 3, "spk", 0),
+            ],
+            output: PortRef {
+                device: "spk".into(),
+                port: 0,
+            },
+        };
+        assert_eq!(latency(&patch), 160.0, "open air, input {input}");
+        patch.connections.push(conn("mon", 0, "mic", 0));
+        assert_eq!(latency(&patch), 160.0, "monitor miked, input {input}");
+    }
+}
+
+/// Two mics, each in front of its own monitor. One mic's sound also reaches the other mic through a
+/// monitor, and that cross path counts: AD + DA + one 384-sample block + AD + DA = 704. A second lap
+/// would enter an input again, so it stops there.
+#[test]
+fn a_path_from_one_mic_to_another_counts() {
+    let patch = Patch {
+        devices: vec![
+            device("mic1", "dynamic_mic"),
+            device("mic2", "dynamic_mic"),
+            device("if", "scarlett_8i6"),
+            device("mon1", "powered_monitor"),
+            device("mon2", "powered_monitor"),
+            device("spk", "speaker"),
+        ],
+        connections: vec![
+            conn("mic1", 0, "if", 0),
+            conn("mic2", 0, "if", 1),
+            conn("if", 2, "mon1", 0),
+            conn("if", 3, "mon2", 0),
+            conn("if", 4, "spk", 0),
+            conn("mon1", 0, "mic1", 0),
+            conn("mon2", 0, "mic2", 0),
+        ],
+        output: PortRef {
+            device: "spk".into(),
+            port: 0,
+        },
+    };
+    assert_eq!(latency(&patch), 704.0);
 }
 
 /// **The acoustic feedback loop builds.** The product howlround chain —

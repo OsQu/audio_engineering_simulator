@@ -378,11 +378,13 @@ impl Schedule {
         self.block_len
     }
 
-    /// The signal-path latency to the output tap in **analog-rate samples**: the longest path through
-    /// the graph, adding each node's [`group_delay_samples`](crate::Node::group_delay_samples) (the
-    /// converter FIRs; most nodes add 0) and one block per delayed edge. Parallel branches don't add
-    /// up, and a feedback loop doesn't count its recirculation. Off the hot path: it is worked out once
-    /// by [`compile`].
+    /// The signal-path latency to the output tap in **analog-rate samples**: the longest path from
+    /// where sound enters the graph, adding each node's
+    /// [`group_delay_samples`](crate::Node::group_delay_samples) (the converter FIRs; most nodes add
+    /// 0) and one block per delayed edge. Parallel branches don't add up, and a path never enters the
+    /// same input port twice, so a lap of a feedback loop adds nothing. A cross path does count: with
+    /// two miked monitors, one mic's sound also reaches the other mic through a monitor. Off the hot
+    /// path: it is worked out once by [`compile`].
     #[must_use]
     pub fn group_delay_samples(&self) -> f64 {
         self.group_delay
@@ -1269,8 +1271,8 @@ fn check_input_port(nodes: &[Box<dyn Node>], node: usize, port: usize) -> Result
 
 /// Allocate one pool lane for a port, by domain: an analog lane spans the full `block_len`; a
 /// digital lane spans `block_len / M`, where `M = analog / digital` rate; an event lane is sparse,
-/// pre-allocated to the face's capacity. Validates the integer-divide, oversampling and block-length constraints.
-/// `node` names the owner for errors.
+/// pre-allocated to the face's capacity. Validates the integer-divide, oversampling and block-length
+/// constraints. `node` names the owner for errors.
 ///
 /// Every digital lane belongs to one converter clock domain; the [`ClockDomainId`] is a placeholder
 /// until multiple clock domains are modeled.
