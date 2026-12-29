@@ -1,10 +1,11 @@
-// Hand-written TS mirror of the Rust device catalog (crates/wasm-bindings/src/catalog.rs).
+// Hand-written TS mirror of the Rust device catalog (crates/devices/src/catalog/descriptor.rs, cables.rs).
 //
 // The catalog is the registry of device *types* the UI can place. The worklet
 // exposes it via the wasm `catalog()` export (a structured value, serde-wasm-bindgen); these types
 // are what that value deserializes to. Numeric param fields and port domains are engine truth
 // (derived from the node on the Rust side); the labels/units/kinds are authored. Field names are
-// camelCase to match the Rust `#[serde(rename_all = "camelCase")]`; a Rust test pins the type ids.
+// camelCase to match the Rust `#[serde(rename_all = "camelCase")]`; test/engine-contract.test.ts checks
+// these types against real Rust output.
 
 import type { Patch } from "./scene";
 
