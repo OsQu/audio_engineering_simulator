@@ -1,18 +1,19 @@
 <script lang="ts">
   // The `computer` faceplate (config-driven) — the interface's USB peer, drawn as
   // a plain box: it exists so the multichannel USB cluster has a legal partner and the interface can be
-  // played end-to-end. The **front** is the DAW's per-lane input meters (one per metered "send" lane it
-  // records); the **back** carries the one USB connector split into its input (send) and output (return)
+  // played end-to-end. The **front** is the DAW's level meters, one captioned bank each for the USB sends it
+  // records, its tracks, and the USB returns it plays; the **back** carries the one USB connector split into its input (send) and output (return)
   // jacks. The DAW routing itself (the loopback matrix's crosspoints) lives on the focus surface
   // (ComputerMixer.svelte) — a full mixing UI is future work, so this is deliberately minimal.
   //
   // Everything is **data-driven from the props** (the *per-instance* descriptor): the computer has no
   // fixed channel count — it adopts the attached interface's published USB shape (default 2×2, the 8i6
-  // makes it 8 sends × 6 returns). So the meter strip renders whatever `readouts` it's handed, and the
+  // makes it 8 sends × 6 returns). So the meter banks render whatever `readouts` it's handed, and the
   // USB jacks carry the descriptor's lane counts.
   import { untrack } from "svelte";
   import type { DeviceUiProps } from "../device-ui";
   import { makeHandle } from "../device-handle";
+  import { meterBanks } from "../meter-banks";
   import { skinFor } from "../skin";
   import Chassis from "./Chassis.svelte";
   import DuplexSocket from "./DuplexSocket.svelte";
@@ -22,23 +23,31 @@
   let props: DeviceUiProps = $props();
   const skin = $derived(skinFor(props.typeId));
   const handle = makeHandle(untrack(() => props));
-  // The send-meter readout ids in exposed order (Peak, RMS per lane) — all of them, laid out in a strip.
-  const meters = $derived((props.readouts ?? []).map((r) => r.id));
+  // Every readout (Peak, RMS per lane), grouped by bank. The bars are thin and unlabelled so all banks fit
+  // the front; a bar's tooltip names its lane and level in numbers.
+  const banks = $derived(meterBanks(props.readouts ?? []));
 
   // Physical control sizes in **mm** (panel is 1 px/mm; the world/bench zoom scales it), inherited by the
   // legends + the multi-lane USB jacks. Sized down for the compact (240 × 28 mm) chassis.
   const faceVars =
-    "--legend: 2.4px; --jack: 9px; --jack-font: 3px; --jack-gap: 1px; --jack-lane-font: 2.4px";
+    "--legend: 2.4px; --jack: 9px; --jack-font: 3px; --jack-gap: 1px; --jack-lane-font: 2.4px; " +
+    "--vmeter-w: 3px; --vmeter-h: 6px";
 </script>
 
 <Chassis {handle} flipped={props.flipped} finish={skin.finish} name={props.name}>
   {#snippet front()}
     <div class="front" style={faceVars}>
       <span class="wordmark">Computer</span>
-      <Legend text="USB Sends" />
-      <div class="meters">
-        {#each meters as id (id)}
-          <Reading {id} />
+      <div class="banks">
+        {#each banks as bank (bank.caption)}
+          <div class="bank">
+            <Legend text={bank.caption} />
+            <div class="meters">
+              {#each bank.ids as id (id)}
+                <Reading {id} vertical />
+              {/each}
+            </div>
+          </div>
         {/each}
       </div>
     </div>
@@ -86,12 +95,20 @@
     align-items: center;
     gap: 2.5px;
   }
+  .banks {
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+  }
+  .bank {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5px;
+  }
   .meters {
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 3px;
+    gap: 1px;
   }
   .wordmark {
     font-family: var(--ae-font-display);

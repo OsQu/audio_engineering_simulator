@@ -4,6 +4,8 @@
 // the enumeration + matching. The pin *set* itself (persistence, toggle) lives in scene-ops.
 
 import type { Describe } from "./catalog";
+import type { Connection } from "./scene";
+import { connKey } from "./scene-ops";
 import type { BenchWatch, Scene } from "./scene-store";
 
 /** One searchable/pinnable item — a device instance's param, structural config, or readout, flattened
@@ -74,4 +76,30 @@ export function matchesQuery(w: Watchable, query: string): boolean {
     w.kind.includes(q) ||
     w.id.toLowerCase().includes(q)
   );
+}
+
+/** One row of the connection-loss list. */
+export interface ConnectionLoss {
+  /** The connection's own key — two cables can join the same pair of devices (a stereo pair). */
+  key: string;
+  from: string;
+  to: string;
+  /** Loading loss in dB. */
+  loss: number;
+}
+
+/** The analog connections with their loading loss. `losses` is index-aligned with `connections`; a
+ *  digital/event edge has no loss (`null`) and is skipped, as is one with no loss reported yet. */
+export function connectionLosses(
+  connections: Connection[],
+  losses: (number | null)[],
+  deviceName: (id: string) => string,
+): ConnectionLoss[] {
+  return connections.flatMap((c, i) => {
+    const loss = losses[i];
+    if (loss === undefined || loss === null) return [];
+    return [
+      { key: connKey(c), from: deviceName(c.from.device), to: deviceName(c.to.device), loss },
+    ];
+  });
 }

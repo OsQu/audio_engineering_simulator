@@ -50,6 +50,50 @@ export function clampOctave(octave: number): number {
   return Math.max(OCTAVE_MIN, Math.min(OCTAVE_MAX, octave));
 }
 
+/** Which note each held key is playing. A key keeps the note it started with, so transposing the octave
+ *  while it is down still releases the right one. */
+export class KeyNotes {
+  #octave = 0;
+  readonly #held = new Map<string, number>();
+
+  /** Transpose the notes of later presses by `octaves`, within the playable range. */
+  shift(octaves: number): void {
+    this.#octave = clampOctave(this.#octave + octaves);
+  }
+
+  /** A key went down: the note to start, or `null` if there is none (not a note key, already down, or
+   *  another key is already sounding that note). */
+  press(key: string): number | null {
+    const k = key.toLowerCase();
+    const note = noteForKey(k, this.#octave);
+    if (note === null || this.#held.has(k)) return null;
+    const sounding = this.#sounding(note);
+    this.#held.set(k, note);
+    return sounding ? null : note;
+  }
+
+  /** A key went up: the note to stop, or `null` if there is none (the key held no note, or another key
+   *  still holds it). */
+  release(key: string): number | null {
+    const k = key.toLowerCase();
+    const note = this.#held.get(k);
+    if (note === undefined) return null;
+    this.#held.delete(k);
+    return this.#sounding(note) ? null : note;
+  }
+
+  /** Let go of every key, returning the notes to stop. */
+  releaseAll(): number[] {
+    const notes = [...new Set(this.#held.values())];
+    this.#held.clear();
+    return notes;
+  }
+
+  #sounding(note: number): boolean {
+    return [...this.#held.values()].includes(note);
+  }
+}
+
 /** Note names for the twelve semitones (sharps), indexed by pitch class. */
 const NOTE_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 

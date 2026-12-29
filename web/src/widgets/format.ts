@@ -30,10 +30,20 @@ export function formatParamRange(p: ParamDescriptor): string {
   return `${min} – ${max} · default ${def}`;
 }
 
-/** Readings at or below this (dB) are treated as silence — the meter floors read −60/−120. */
-export const READING_FLOOR_DB = -55;
+/** What a reading is before the engine has sent one (see `readingFor`), and the lowest floor of any unit. */
+const NO_READING = -120;
 
-/** Format a meter reading to one decimal; an off-scale reading (at or below the floor) shows a dash. */
-export function fmtReading(v: number): string {
-  return v <= READING_FLOOR_DB ? "—" : v.toFixed(1);
+/** The value the engine's meters report for silence, per readout unit — mirrors their `READING_FLOOR`
+ *  constants. A unit without one is only blank before its first reading. */
+const READING_FLOORS: Record<string, number> = { dBFS: -120, VU: -60, dBu: -60 };
+
+/** Format a meter reading to one decimal; silence (a reading at or below the unit's floor) shows a dash. */
+export function fmtReading(v: number, unit: string): string {
+  return v <= (READING_FLOORS[unit] ?? NO_READING) ? "—" : v.toFixed(1);
+}
+
+/** Format a meter reading with its unit; silence is a bare dash. */
+export function fmtReadingWithUnit(v: number, unit: string): string {
+  const text = fmtReading(v, unit);
+  return text === "—" || !unit ? text : `${text} ${unit}`;
 }
