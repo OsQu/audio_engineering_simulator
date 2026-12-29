@@ -1146,7 +1146,8 @@
                   <span class="dev">{desc.name}</span>
                   {#each desc.readouts as r (r.id)}
                     <span class="reading">
-                      {r.label} <strong>{fmtReading(session.readingFor(d.id, r.id))}</strong>
+                      {r.label}
+                      <strong>{fmtReading(session.readingFor(d.id, r.id), r.unit)}</strong>
                       {r.unit}
                     </span>
                   {/each}

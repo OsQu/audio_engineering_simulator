@@ -16,7 +16,7 @@
   import type { BenchWatch } from "./scene-store";
   import { isWatched, toggleWatch, watchKey } from "./scene-ops";
   import type { SceneSession } from "./session.svelte";
-  import { fmtReading, formatParam, formatParamRange } from "./widgets/format";
+  import { fmtReadingWithUnit, formatParam, formatParamRange } from "./widgets/format";
 
   interface Props {
     session: SceneSession;
@@ -46,8 +46,8 @@
     return `${desc?.name ?? out.device} · ${port?.label ?? `out ${out.port}`}`;
   });
 
-  // Per-connection loading losses (dB) — index-aligned with `session.losses`; digital/event edges (null)
-  // are skipped (ideal, no resistive loading), matching the scene view's global losses panel.
+  // Per-connection loading losses (dB); digital/event edges are skipped (ideal, no resistive loading),
+  // matching the scene view's global losses panel.
   const losses = $derived(
     connectionLosses(session.scene.patch.connections, session.losses, deviceName),
   );
@@ -122,7 +122,7 @@
       ...base,
       device: desc.name,
       label: r.label,
-      value: `${fmtReading(v)}${r.unit ? ` ${r.unit}` : ""}`,
+      value: fmtReadingWithUnit(v, r.unit),
       detail: "readout",
       available: true,
     };
