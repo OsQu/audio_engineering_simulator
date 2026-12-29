@@ -16,7 +16,7 @@
   import type { BenchWatch } from "./scene-store";
   import { isWatched, toggleWatch, watchKey } from "./scene-ops";
   import type { SceneSession } from "./session.svelte";
-  import { fmtReading, formatParam } from "./widgets/format";
+  import { fmtReading, formatParam, formatParamRange } from "./widgets/format";
 
   interface Props {
     session: SceneSession;
@@ -106,7 +106,7 @@
         device: desc.name,
         label: p.label,
         value: formatParam(p, session.paramValue(w.device, desc, p.id)),
-        detail: `${p.min}–${p.max}${p.unit ? ` ${p.unit}` : ""} · default ${p.default}`,
+        detail: formatParamRange(p),
         available: true,
       };
     }
