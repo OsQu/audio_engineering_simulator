@@ -28,10 +28,15 @@
 //! (conductor 0) gets the normal baked transform, and because the differential divider gain is the
 //! same `Zin/(Zout+Rc+Zin)` formula an unbalanced source keeps its *exact* 1→1 gain; the cold leg
 //! (conductor 1) is baked to a constant **0 V** (`gain = 0`), yet still fully overwritten every
-//! block (the schedule contract — nothing reads stale data). Coupled interference lands on **both**
-//! legs (the wire pair is physically adjacent), so hum/pickup stays common-mode and cancels at a
-//! downstream difference. The reverse (a 2-conductor output into a 1-conductor input) has no
-//! grounding-plug physics and stays a [`CompileError`].
+//! block (the schedule contract — nothing reads stale data). Coupled interference lands on the
+//! **hot leg only**: the cold pin is shorted to ground at the receiver, so no wire brings it a
+//! matching copy and the downstream difference passes hum/pickup in full. Rejection needs a line
+//! that is balanced at both ends, not just a balanced input. The reverse (a 2-conductor output into
+//! a 1-conductor input) has no grounding-plug physics and stays a [`CompileError`].
+//!
+//! *Not modeled:* a lead wired **pseudo-balanced** — two-core cable, with the cold wire tied to
+//! ground at the *source* end and run separately to the receiver's cold pin. There the cold wire
+//! picks up interference alongside the hot one, so a balanced input rejects much of it.
 //!
 //! ## Phantom power: the compile-time DC operating point
 //! `compile` also resolves the **phantom DC bias network** (the superposition split): where
@@ -222,11 +227,13 @@ impl std::error::Error for CompileError {}
 struct EdgeTransform {
     gain: f32,
     lowpass: Option<OnePole>,
-    /// Per-conductor interference stream + per-sample σ. Every conductor of one edge holds an
-    /// **identically-seeded** clone, so they draw the *same* sequence: the pickup is common-mode
-    /// (equal on V+ and V−) and cancels at a balanced receiver, while passing on an unbalanced one.
+    /// Per-conductor interference stream + per-sample σ. Every driven conductor of one edge holds an
+    /// **identically-seeded** clone, so they draw the *same* sequence: on a balanced line the pickup
+    /// is common-mode (equal on V+ and V−) and cancels at the receiver, while an unbalanced line
+    /// passes it. `None` on a grounded cold leg.
     pickup: Option<(Rng, f32)>,
-    /// Ground-loop hum, identical on every conductor of the edge — common-mode, like pickup.
+    /// Ground-loop hum, identical on every driven conductor of the edge — common-mode, like pickup.
+    /// `None` on a grounded cold leg.
     hum: Option<HumGen>,
 }
 
@@ -853,10 +860,9 @@ pub fn compile(
                     for cond in 0..conductors {
                         // A conductor past the source's own count is a grounded cold leg: constant
                         // 0 V (gain 0, no cable rolloff — there's no signal to roll off), still fully
-                        // overwritten each block. Coupled interference is added to it below, so hum
-                        // and pickup land common-mode on hot and cold alike. For a matched edge
-                        // (equal conductor counts) `grounded` is never true, so the bake is identical
-                        // to before — the 1→1 and 2→2 paths stay byte-for-byte the same.
+                        // overwritten each block. The interference pass below skips it too, so the
+                        // leg stays at ground. For a matched edge (equal conductor counts)
+                        // `grounded` is never true.
                         let grounded = cond >= src_conductors;
                         kinds.push(EdgeKind::Analog(EdgeTransform {
                             gain: if grounded { 0.0 } else { gains[k] },
@@ -915,8 +921,10 @@ pub fn compile(
     // --- 7b. Seed each edge's coupled interference — broadband pickup and/or ground-loop hum.
     //         Split a stream per edge in **edge-index order** from a root salted off the compile
     //         seed (kept separate from node seeding so a node's stream is unchanged whether or not
-    //         edges couple anything). Every conductor of an edge gets the *identical* pickup clone
-    //         and hum generator, so both are common-mode. Edges with nothing still consume their
+    //         edges couple anything). Every conductor the source drives gets the *identical* pickup
+    //         clone and hum generator, so both are common-mode on a balanced line. A cold leg
+    //         grounded by an unbalanced plug gets neither: it is shorted to ground, so the hot leg's
+    //         interference has nothing to cancel against. Edges with nothing still consume their
     //         split, so each edge's stream is stable regardless of its neighbours.
     let mut edge_root = Rng::from_seed(seed ^ EDGE_SEED_SALT);
     for (ei, e) in edges.iter().enumerate() {
@@ -927,7 +935,7 @@ pub fn compile(
         let hum = cable
             .hum()
             .map(|(freq, amp)| HumGen::new(freq, amp, rate, &mut stream));
-        // Pickup: broadband Gaussian; the same (post-phase) stream clone on every conductor.
+        // Pickup: broadband Gaussian; the same (post-phase) stream clone on every driven conductor.
         let pickup_sigma = {
             let d = cable.pickup();
             (d != NoiseDensity::ZERO).then(|| d.per_sample_sigma(rate))
@@ -936,8 +944,9 @@ pub fn compile(
         if hum.is_none() && pickup_sigma.is_none() {
             continue;
         }
+        let src_conductors = nodes[e.from_node.0].outputs()[e.from_port].lane_count();
         if let Some(kinds) = &mut edge_kinds[ei] {
-            for kind in kinds {
+            for kind in kinds.iter_mut().take(src_conductors) {
                 // Interference only couples onto analog wires (a cabled edge is always analog).
                 if let EdgeKind::Analog(t) = kind {
                     if let Some(sigma) = pickup_sigma {
@@ -967,7 +976,7 @@ pub fn compile(
         // The source port's own lane count. On a matched edge it equals the destination's, so each
         // lane maps straight across. On the grounding edge (1-conductor source → 2-conductor input)
         // the extra cold leg has no source lane, so it reads the single source lane — harmless,
-        // since its transform's gain is 0 (it writes only its grounded 0 V + common-mode pickup).
+        // since its transform's gain is 0 (it writes only its grounded 0 V).
         let src_lanes = nodes[e.from_node.0].outputs()[e.from_port].lane_count();
         for (k, kind) in kinds.into_iter().enumerate() {
             dst.push(Step::Edge {

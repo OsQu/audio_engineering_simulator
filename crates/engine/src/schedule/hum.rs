@@ -1,16 +1,17 @@
 //! Ground-loop hum: a deterministic 50/60 Hz tone coupled common-mode onto a cabled edge.
 //!
 //! A ground loop drives a low-frequency current onto the cable's conductors equally, so the hum is
-//! the same on every conductor of an edge and cancels at a balanced receiver's difference while
-//! surviving on an unbalanced line. The amplitude is phenomenological (the induced voltage isn't
+//! the same on both conductors of a balanced line and cancels at the receiver's difference. An
+//! unbalanced line carries it in full, even into a balanced input: the plug grounds the cold pin, so
+//! only the hot leg hums. The amplitude is phenomenological (the induced voltage isn't
 //! derived from loop geometry); only the tone itself is generated here.
 
 use crate::rng::Rng;
 use crate::signal::{AnalogRate, Volts};
 
-/// A deterministic ground-loop hum generator: `amp·sin(phase)` per sample. `Copy` so every
-/// conductor of one edge holds an identical generator (same seeded phase, same increment) — the hum
-/// is common-mode and cancels at a balanced receiver.
+/// A deterministic ground-loop hum generator: `amp·sin(phase)` per sample. `Copy` so every driven
+/// conductor of one edge holds an identical generator (same seeded phase, same increment) — on a
+/// balanced line the hum is common-mode and cancels at the receiver.
 #[derive(Clone, Copy)]
 pub(super) struct HumGen {
     phase: f64,
