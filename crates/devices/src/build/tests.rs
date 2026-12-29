@@ -390,6 +390,37 @@ fn playable_loop_closes_through_the_computer() {
     );
 }
 
+/// The reported latency is the path the sound takes, not the sum of the 8i6's ten converters. Each FIR
+/// adds (161 − 1)/2 = 80 analog samples. Direct: AD + DA = 160. With a computer patched in, the round
+/// trip adds its one block: 160 + 384 = 544.
+#[test]
+fn latency_follows_the_path_through_the_8i6() {
+    let mut patch = Patch {
+        devices: vec![
+            device("synth", "synth_voice"),
+            device("if", "scarlett_8i6"),
+            device("spk", "speaker"),
+        ],
+        connections: vec![conn("synth", 0, "if", 0), conn("if", 2, "spk", 0)],
+        output: PortRef {
+            device: "spk".into(),
+            port: 0,
+        },
+    };
+    let latency = |patch: &Patch| {
+        build_patch(patch, BLOCK_LEN, rate(), 0)
+            .expect("builds")
+            .schedule()
+            .group_delay_samples()
+    };
+    assert!((latency(&patch) - 160.0).abs() < 1e-9);
+
+    patch.devices.push(computer_8x6("computer"));
+    patch.connections.push(conn("if", 0, "computer", 0));
+    patch.connections.push(conn("computer", 0, "if", 7));
+    assert!((latency(&patch) - 544.0).abs() < 1e-9);
+}
+
 /// **The acoustic feedback loop builds.** The product howlround chain —
 /// `condenser mic → 8i6 (combo in → preamp → AD → matrix → DA → Line Out 1) → powered monitor →
 /// air → mic` — is a genuine graph cycle (the 8i6's matrix is one node, so its input path and

@@ -1801,6 +1801,117 @@ mod delayed_edges {
     }
 }
 
+/// **Path latency** — what `group_delay_samples` reports: the longest path to the output tap, with one
+/// block per delayed edge on it. Every converter here has the default 161-tap FIR, a group delay of
+/// (161 − 1)/2 = 80 analog samples.
+mod path_latency {
+    use super::super::*;
+    use crate::electrical::Ohms;
+    use crate::node::{AdConverter, DaConverter, Matrix, PassiveSum, TestSource};
+    use crate::signal::{BitDepth, SampleRate};
+    use crate::test_util::rate;
+    use approx::assert_relative_eq;
+
+    const BLOCK: usize = 16;
+
+    fn fs() -> SampleRate {
+        SampleRate::new(48_000.0)
+    }
+    fn source() -> TestSource {
+        TestSource::new(Volts::new(1.0), Ohms::new(150.0))
+    }
+    fn ad() -> AdConverter {
+        AdConverter::new(fs(), BitDepth::new(24), Volts::new(1.0), Ohms::new(1e4))
+    }
+    fn da() -> DaConverter {
+        DaConverter::new(fs(), BitDepth::new(24), Volts::new(1.0), Ohms::new(150.0))
+    }
+    fn matrix(n: usize) -> Matrix {
+        Matrix::new(fs(), BitDepth::new(24), n, n, vec![1.0; n * n])
+    }
+    fn sum(inputs: usize) -> PassiveSum {
+        PassiveSum::new(vec![InputZ::new(Ohms::new(1e4)); inputs], Ohms::new(150.0))
+    }
+    fn latency(g: Graph) -> f64 {
+        compile(g, BLOCK, rate(), 0)
+            .expect("compiles")
+            .group_delay_samples()
+    }
+
+    /// A two-channel interface: two ADs into a matrix into two DAs, tapped at the first DA. The path
+    /// is AD + DA = 80 + 80 = 160. Summing all four converters would give 320.
+    #[test]
+    fn parallel_converters_do_not_add_up() {
+        let mut g = Graph::new();
+        let mx = g.add(matrix(2));
+        for ch in 0..2 {
+            let (src, ad, da) = (g.add(source()), g.add(ad()), g.add(da()));
+            g.connect_ideal(src, 0, ad, 0);
+            g.connect_ideal(ad, 0, mx, ch);
+            g.connect_ideal(mx, ch, da, 0);
+            if ch == 0 {
+                g.set_output(da, 0);
+            }
+        }
+        assert_relative_eq!(latency(g), 160.0);
+    }
+
+    /// A dry wire and a converter round trip meet at a mixer: the longer branch counts,
+    /// max(0, 80 + 80) = 160.
+    #[test]
+    fn the_longest_branch_into_a_mixer_counts() {
+        let mut g = Graph::new();
+        let (src, ad, da, mix) = (g.add(source()), g.add(ad()), g.add(da()), g.add(sum(2)));
+        g.connect_ideal(src, 0, mix, 0);
+        g.connect_ideal(src, 0, ad, 0);
+        g.connect_ideal(ad, 0, da, 0);
+        g.connect_ideal(da, 0, mix, 1);
+        g.set_output(mix, 0);
+        assert_relative_eq!(latency(g), 160.0);
+    }
+
+    /// source → AD → (delayed) → DA: 80 + one 16-sample block + 80 = 176.
+    #[test]
+    fn a_delayed_edge_adds_one_block() {
+        let mut g = Graph::new();
+        let (src, ad, da) = (g.add(source()), g.add(ad()), g.add(da()));
+        g.connect_ideal(src, 0, ad, 0);
+        g.connect_delayed(ad, 0, da, 0);
+        g.set_output(da, 0);
+        assert_relative_eq!(latency(g), 176.0);
+    }
+
+    /// The interface ↔ computer round trip: AD → matrix → computer → (delayed) → the same matrix → DA.
+    /// The signal passes the matrix twice, on different ports: 80 + 16 + 80 = 176.
+    #[test]
+    fn a_round_trip_through_a_shared_matrix_counts_its_block() {
+        let mut g = Graph::new();
+        let (src, ad, da) = (g.add(source()), g.add(ad()), g.add(da()));
+        let (mx, computer) = (g.add(matrix(2)), g.add(matrix(1)));
+        g.connect_ideal(src, 0, ad, 0);
+        g.connect_ideal(ad, 0, mx, 0);
+        g.connect_ideal(mx, 1, computer, 0);
+        g.connect_delayed(computer, 0, mx, 1);
+        g.connect_ideal(mx, 0, da, 0);
+        g.set_output(da, 0);
+        assert_relative_eq!(latency(g), 176.0);
+    }
+
+    /// The tap feeds back into its own chain through a delayed edge. The sound first reaches the tap
+    /// after AD + DA = 160; what recirculates afterwards is feedback, not latency.
+    #[test]
+    fn feedback_from_the_tap_does_not_count() {
+        let mut g = Graph::new();
+        let (src, mix, ad, da) = (g.add(source()), g.add(sum(2)), g.add(ad()), g.add(da()));
+        g.connect_ideal(src, 0, mix, 0);
+        g.connect_ideal(mix, 0, ad, 0);
+        g.connect_ideal(ad, 0, da, 0);
+        g.connect_delayed(da, 0, mix, 1);
+        g.set_output(da, 0);
+        assert_relative_eq!(latency(g), 160.0);
+    }
+}
+
 /// **Acoustic feedback** — the air hop is delay-eligible, so `compile` auto-breaks an
 /// acoustic feedback loop by delaying the **acoustic** edge (preferring it over any digital edge on
 /// the same cycle, since the air physically carries the latency). Howlround then emerges from the

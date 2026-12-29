@@ -52,6 +52,7 @@
 
 mod events;
 mod hum;
+mod latency;
 mod topo;
 
 pub use events::{EventInputId, EventQueue};
@@ -365,6 +366,9 @@ pub struct Schedule {
     /// of the connection's attenuation, i.e. its **loading loss** as a linear gain. Read off the hot
     /// path by [`edge_gain`](Self::edge_gain) (`20·log10` of it is the loss in dB).
     edge_gains: Vec<Option<f32>>,
+    /// Latency of the longest path to the output tap, in analog-rate samples (see
+    /// [`group_delay_samples`](Self::group_delay_samples)).
+    group_delay: f64,
 }
 
 impl Schedule {
@@ -374,14 +378,14 @@ impl Schedule {
         self.block_len
     }
 
-    /// The schedule's total signal-path group delay in **analog-rate samples** — the sum of every
-    /// node's [`group_delay_samples`](crate::Node::group_delay_samples) (the converter FIRs; most
-    /// nodes add 0). Exact for a **linear chain** (the path to the output passes through every node),
-    /// which the real-time patch is; for a branchy graph it over-counts delay off the output path, so
-    /// treat it as the chain-latency estimate it is. Off the hot path — read once after `compile`.
+    /// The signal-path latency to the output tap in **analog-rate samples**: the longest path through
+    /// the graph, adding each node's [`group_delay_samples`](crate::Node::group_delay_samples) (the
+    /// converter FIRs; most nodes add 0) and one block per delayed edge. Parallel branches don't add
+    /// up, and a feedback loop doesn't count its recirculation. Off the hot path: it is worked out once
+    /// by [`compile`].
     #[must_use]
     pub fn group_delay_samples(&self) -> f64 {
-        self.nodes.iter().map(|n| n.group_delay_samples()).sum()
+        self.group_delay
     }
 
     /// Resolve an **open** event input port — an event-domain input with no incoming edge — to a
@@ -1117,6 +1121,10 @@ pub fn compile(
     }
     let readout_store = vec![0.0_f32; readout_len];
 
+    // --- 12. The latency to the tap. The converters' delays are known only once prepared (step 9). ---
+    let tap = (out_node.0, out_port);
+    let group_delay = latency::longest_path_to_tap(&nodes, &edges, &order, tap, block_len);
+
     // The tap is the output port's first conductor (its hot leg for a balanced port).
     let out_buf = out_port_base[out_node.0][out_port];
     Ok(Schedule {
@@ -1136,6 +1144,7 @@ pub fn compile(
         readout_base,
         readout_count,
         edge_gains,
+        group_delay,
     })
 }
 
