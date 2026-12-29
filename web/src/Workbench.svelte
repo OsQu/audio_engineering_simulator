@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   // The device workbench — the second view root: a focused single-device development view at
   // /devices/<typeId>. It constructs its own SceneSession (the shared engine consumer surface), boots it
   // **suspended** on a known-good bootstrap so the catalog arrives before any gesture, then resolves the
@@ -17,6 +18,7 @@
   import { decodeScene, encodeScene } from "./url-scene";
   import BenchStage from "./BenchStage.svelte";
   import DebugPanel from "./DebugPanel.svelte";
+  import EditNotice from "./widgets/EditNotice.svelte";
   import Keybed from "./widgets/Keybed.svelte";
   import Notice from "./widgets/Notice.svelte";
   import type { WorldApi } from "./world-api";
@@ -34,12 +36,12 @@
   // This view root's own session, booted on the bootstrap scene so the worklet builds + posts the catalog
   // even for an unknown typeId. Boot on mount (suspended); start() is idempotent so the effect is safe.
   // The URL's temp scene, read **once** at init (before any write can overwrite it) — the rebuild→reload
-  // restore. `null` when absent, or unreadable (→ regenerate the default bench).
-  const urlScene = new URLSearchParams(location.search).get("s");
-  const initialUrlScene = decodeScene(urlScene);
+  // restore. `null` when absent, unreadable, or refused by the engine (→ regenerate the default bench).
+  const urlParam = new URLSearchParams(location.search).get("s");
+  let urlScene = decodeScene(urlParam);
   const session = new SceneSession(bootstrapScene(), {
     notice:
-      urlScene && !initialUrlScene
+      urlParam && !urlScene
         ? "The bench in this URL can't be read, so this is a fresh one."
         : undefined,
   });
@@ -64,35 +66,68 @@
     typeId ? (session.catalog.find((d) => d.typeId === typeId) ?? null) : null,
   );
 
-  // The type the bench scene is currently built for — the swap guard (tracking this, not the loaded DUT
-  // typeId, avoids a collision when the requested device *is* the bootstrap type, `synth_voice`).
-  let benchedFor = $state<string | null>(null);
+  // The type whose bench is live (its load was accepted), and the type whose load was last submitted by
+  // itself. Neither is the loaded DUT's typeId: the bootstrap's `synth_voice` can be the requested device.
+  let loadedFor = $state<string | null>(null);
+  let attemptedFor = $state<string | null>(null);
+  const LOAD_BENCH = "load workbench scene";
+  // Between edits: nothing in flight, and nothing waiting to be recovered.
+  const channelFree = $derived.by(() => {
+    const { kind } = session.topology.outcome;
+    return kind !== "submitting" && kind !== "unknown";
+  });
+  // The requested device's load was tried and didn't take, so the bench still shows another one.
+  const benchMismatch = $derived(
+    channelFree &&
+      requested !== null &&
+      loadedFor !== requested.typeId &&
+      attemptedFor === requested.typeId,
+  );
 
-  // Once the engine is up and the requested device is known, make the bench scene the live scene — a
-  // one-time hot-swap off the bootstrap, and again if the route's typeId changes. Prefer the URL-persisted
-  // scene when it's for *this* device (reload restore); else the
-  // freshly-generated default bench (device under test), which also stands in if the engine refuses the
-  // URL's scene.
-  $effect(() => {
-    if (!session.ready || !requested || benchedFor === requested.typeId) return;
-    const urlDut = initialUrlScene?.patch.devices.find((d) => d.id === BENCH_DEVICE)?.typeId;
-    const fresh = benchScene(requested, session.catalog);
-    const restored = urlDut === requested.typeId ? initialUrlScene : null;
-    const scene = restored ?? fresh;
+  // Make the requested device's bench the live scene. Prefer the URL-persisted scene when it's for *this*
+  // device (reload restore); else the freshly-generated default bench (device under test). If the engine
+  // refuses the URL's scene, forget it and let the effect below load the fresh one.
+  function loadBench(): void {
+    if (!requested) return;
+    const { typeId } = requested;
+    const urlDut = urlScene?.patch.devices.find((d) => d.id === BENCH_DEVICE)?.typeId;
+    const restored = urlDut === typeId ? urlScene : null;
+    const scene = restored ?? benchScene(requested, session.catalog);
     if (!scene) return;
-    session.replaceTopology("load workbench scene", scene, (message) => {
-      if (!restored || !fresh) return;
-      session.notice = `The bench in this URL can't be used, so this is a fresh one: ${message}.`;
-      session.replaceTopology("load workbench scene", fresh);
+    const submitted = session.replaceTopology(LOAD_BENCH, scene, (result) => {
+      if (result.kind === "accepted") loadedFor = typeId;
+      else if (restored) {
+        session.notice = `The bench in this URL can't be used, so this is a fresh one: ${result.message}.`;
+        urlScene = null;
+        attemptedFor = null;
+      }
     });
-    benchedFor = requested.typeId;
+    if (submitted) attemptedFor = typeId;
+  }
+
+  // Load the bench by itself once per requested device: off the bootstrap when the engine is up, and again
+  // when the route changes. While the engine is busy with another edit the load waits: this effect tracks the
+  // outcome, so it runs again once the channel is free. A rejected load isn't repeated here (it would loop);
+  // the user loads it from the notice or the mismatch bar.
+  $effect(() => {
+    if (!session.ready || !requested || !channelFree) return;
+    if (loadedFor === requested.typeId) {
+      // Back on the bench that stayed: another device's rejected load must not be retried over it.
+      const { outcome } = session.topology;
+      if (outcome.kind === "rejected" && outcome.request.label === LOAD_BENCH)
+        untrack(() => session.dismissRejection());
+      attemptedFor = null;
+    } else if (attemptedFor !== requested.typeId) {
+      untrack(loadBench);
+    }
   });
 
   // Persist the live bench scene to the URL query (debounced `replaceState` — no history spam), path kept
-  // at /devices/<typeId>. Only once the device's bench scene is loaded (never the bootstrap). Reading the
+  // at /devices/<typeId>. Only once the device's bench scene is loaded (never the bootstrap, nor the previous
+  // device's bench while this one's load is pending or was rejected). Reading the
   // scene through `encodeScene` registers the reactive dep, so this re-runs on any patch / param / tap edit.
   $effect(() => {
-    if (!requested || benchedFor !== requested.typeId) return;
+    if (!requested || loadedFor !== requested.typeId) return;
     const query = encodeScene(session.scene);
     const typeId = requested.typeId;
     const t = setTimeout(() => {
@@ -322,6 +357,13 @@
       </button>
       <button type="button" class="back" onclick={() => navigate("/")}>← scene view</button>
     </header>
+    <EditNotice {session} {patch} />
+    {#if benchMismatch}
+      <div class="mismatch">
+        The bench still shows {session.descriptorOf(BENCH_DEVICE)?.name ?? "another device"}.
+        <button type="button" onclick={loadBench}>Load {requested.name}</button>
+      </div>
+    {/if}
     <BenchStage
       {session}
       desc={requested}
@@ -503,6 +545,23 @@
   .name {
     font-size: 1.2rem;
     color: var(--ae-text-strong);
+  }
+  .mismatch {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.85rem;
+    color: var(--ae-text-strong);
+  }
+  .mismatch button {
+    font: inherit;
+    padding: 0.2rem 0.7rem;
+    cursor: pointer;
+    color: var(--ae-text-strong);
+    background: var(--ae-bg-chip);
+    border: 1px solid var(--ae-line-chip);
+    border-radius: var(--ae-radius-control);
   }
   .muted {
     color: var(--ae-text-muted);

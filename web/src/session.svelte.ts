@@ -14,6 +14,7 @@ import {
 } from "./catalog";
 import { DawController } from "./daw";
 import type { DawUi } from "./device-ui";
+import { busyReason, type EditFailure } from "./edit-notice";
 import {
   type ControlMessage,
   type EngineControl,
@@ -45,6 +46,7 @@ import type { TopologyRequestMetadata } from "./topology-protocol";
 import {
   clearAccepted,
   deadlineElapsed,
+  dismissRejection,
   initialTopologyState,
   receive,
   recover,
@@ -87,6 +89,16 @@ const WAVEFORM_BUCKETS = 120;
 
 /** Called once the engine is live, for the view root's own bring-up. */
 type OnReady = (r: ReadyMessage, send: (msg: ControlMessage) => void) => void;
+
+/** What a submitted edit came to. A timed-out edit reports nothing until it is recovered. */
+export type EditResult = { kind: "accepted" } | { kind: "rejected"; message: string };
+
+/** A structural edit as it rides the topology channel: replayed on acceptance, and again by a retry or
+ *  recovery, so whoever proposed it hears the result however it was finally delivered. */
+interface StructuralEdit {
+  apply: (scene: Scene) => void;
+  settled?: (result: EditResult) => void;
+}
 
 export class SceneSession {
   // --- Engine lifecycle + status ------------------------------------------------------------------
@@ -157,6 +169,8 @@ export class SceneSession {
   // compiler acknowledgement. This preserves placement/param/track/UI changes made while it was pending.
   topology = $state<TopologyState>(initialTopologyState());
   #topologyDeadline: ReturnType<typeof setTimeout> | null = null;
+  /** The last edit that never reached the engine, until another one does or the user dismisses it. */
+  editFailure = $state<EditFailure | null>(null);
 
   // --- Monitor volume -----------------------------------------------------------------------------
   volume = $state(loadVolume());
@@ -176,8 +190,6 @@ export class SceneSession {
   #fallback: Scene | null;
   // Whether a user gesture has asked for sound, so a restarted engine sounds too.
   #resumeRequested = false;
-  // Called if the engine refuses the structural edit in flight.
-  #onRejected: ((message: string) => void) | null = null;
 
   constructor(initialScene: Scene, options: { fallback?: Scene; notice?: string } = {}) {
     this.scene = initialScene;
@@ -275,34 +287,44 @@ export class SceneSession {
     return $state.snapshot(this.scene.patch);
   }
 
-  /** Stage one serial structural edit. `edit` is replayed against the latest scene only on acceptance;
-   *  if the engine refuses it, the scene stays as it is and `onRejected` gets the reason. */
+  /** Report an edit that couldn't be made; both views show it until it is dismissed or superseded. */
+  reportFailure(label: string, reason: string): void {
+    this.editFailure = { label, reason };
+    this.status = `${label} failed: ${reason}`;
+  }
+
+  dismissFailure(): void {
+    this.editFailure = null;
+  }
+
+  dismissRejection(): void {
+    this.topology = dismissRejection(this.topology);
+  }
+
+  /** Stage one serial structural edit. `edit` is replayed against the latest scene only on acceptance.
+   *  Returns false when it couldn't be submitted (reported as {@link editFailure}): the caller still owns
+   *  whatever the user was doing. Once submitted, `settled` hears the engine's verdict. */
   proposeTopology(
     label: string,
     edit: (scene: Scene) => void,
-    onRejected?: (message: string) => void,
+    settled?: (result: EditResult) => void,
   ): boolean {
     const send = this.send;
     if (!send) {
-      this.status = "engine is not ready to validate this patch";
+      this.reportFailure(label, "the engine isn't running yet");
       return false;
     }
     const candidate = structuredClone($state.snapshot(this.scene));
     edit(candidate);
-    const proposal: TopologyProposal = {
-      label,
-      delta: { kind: "scene-topology", payload: edit },
-    };
+    const payload: StructuralEdit = { apply: edit, settled };
+    const proposal: TopologyProposal = { label, delta: { kind: "scene-topology", payload } };
     const result = submit(this.topology, proposal, Date.now());
     this.topology = result.state;
     if (!result.request) {
-      this.status =
-        this.topology.outcome.kind === "unknown"
-          ? "topology outcome unknown — recover before submitting another change"
-          : "waiting for the previous topology change";
+      this.reportFailure(label, busyReason(this.topology.outcome));
       return false;
     }
-    this.#onRejected = onRejected ?? null;
+    this.editFailure = null;
     send({ type: "loadPatch", transaction: result.request, patch: candidate.patch });
     this.status = `applying ${label}…`;
     this.#armTopologyDeadline();
@@ -317,9 +339,9 @@ export class SceneSession {
   replaceTopology(
     label: string,
     candidate: Scene,
-    onRejected?: (message: string) => void,
+    settled?: (result: EditResult) => void,
   ): boolean {
-    return this.proposeTopology(label, (scene) => Object.assign(scene, candidate), onRejected);
+    return this.proposeTopology(label, (scene) => Object.assign(scene, candidate), settled);
   }
 
   /** Temporary producer bridge: even legacy callers now use the acknowledged transaction channel. */
@@ -336,13 +358,15 @@ export class SceneSession {
     }, 5_000);
   }
 
-  #receiveTopology(
+  /** Settle the edit in flight with the engine's reply. Protected so a fixture can stand in for the engine. */
+  protected receiveTopology(
     kind: "accepted" | "rejected",
     transaction: TopologyRequestMetadata,
     { message, derived }: { message?: string; derived?: SceneDerived },
   ): void {
-    this.topology = receive(
-      this.topology,
+    const before = this.topology;
+    const next = receive(
+      before,
       kind === "accepted"
         ? { kind, generation: transaction.generation, id: transaction.id }
         : {
@@ -353,19 +377,19 @@ export class SceneSession {
           },
       Date.now(),
     );
-    if (this.topology.outcome.kind !== "submitting" && this.#topologyDeadline)
-      clearTimeout(this.#topologyDeadline);
-    const accepted = this.topology.accepted;
-    if (!accepted) {
-      if (this.topology.outcome.kind === "rejected") {
-        this.#heldMoves.clear(); // the scene stays, and it already has them
-        this.status = `topology rejected: ${this.topology.outcome.message}`;
-        this.#onRejected?.(this.topology.outcome.message);
-      }
-      return;
+    if (next === before) return; // a late reply to an edit that is no longer in flight
+    this.topology = next;
+    if (this.#topologyDeadline) clearTimeout(this.#topologyDeadline);
+    const { outcome, accepted } = next;
+    if (outcome.kind === "rejected") {
+      this.#heldMoves.clear(); // the scene stays, and it already has them
+      this.status = `topology rejected: ${outcome.message}`;
+      const { settled } = outcome.request.delta.payload as StructuralEdit;
+      settled?.({ kind: "rejected", message: outcome.message });
     }
-    const edit = accepted.request.delta.payload as (scene: Scene) => void;
-    edit(this.scene);
+    if (!accepted) return;
+    const edit = accepted.request.delta.payload as StructuralEdit;
+    edit.apply(this.scene);
     this.#heldMoves.applyTo(this.scene);
     // Adopt the engine's view of the new scene in the same step: device ids are reused across scenes
     // (the bench's `dev`), so the outgoing descriptors would describe the wrong device.
@@ -378,16 +402,18 @@ export class SceneSession {
     this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
     if (this.send) this.#heldMoves.settle(this.send, this.paramValues);
     this.status = `accepted ${accepted.request.label}; installing…`;
+    edit.settled?.({ kind: "accepted" });
   }
 
   recoverTopology(): void {
     const result = recover(this.topology, Date.now());
     this.topology = result.state;
     if (!result.request || !this.send) return;
+    this.editFailure = null; // what was refused while the engine was silent can be tried again
     // Rebuild from the latest accepted scene (therefore retaining runtime/UI edits), then replay the
     // retained scoped proposal into that detached candidate.
     const candidate = structuredClone($state.snapshot(this.scene));
-    (result.request.delta.payload as (scene: Scene) => void)(candidate);
+    (result.request.delta.payload as StructuralEdit).apply(candidate);
     this.send({ type: "loadPatch", transaction: result.request, patch: candidate.patch });
     this.status = "recovering topology…";
     this.#armTopologyDeadline();
@@ -396,11 +422,8 @@ export class SceneSession {
   retryTopology(): void {
     if (this.topology.outcome.kind !== "rejected") return;
     const { label, delta } = this.topology.outcome.request;
-    this.proposeTopology(
-      label,
-      delta.payload as (scene: Scene) => void,
-      this.#onRejected ?? undefined,
-    );
+    const { apply, settled } = delta.payload as StructuralEdit;
+    this.proposeTopology(label, apply, settled);
   }
 
   // The current value of a device-local param (live override else descriptor default), bound to the map.
@@ -623,24 +646,22 @@ export class SceneSession {
     this.status = "scene saved";
   }
 
-  // Load the saved scene (if any) into the session + engine. A save that can't be read, or that the engine
-  // refuses, leaves the current scene playing and says why. Returns whether a scene was submitted, so the
-  // view root can resync its own view state (e.g. the current space) to the new scene's spaces.
+  // Load the saved scene (if any) into the session + engine. A save that can't be read leaves the current
+  // scene playing and says why in the banner; one the engine refuses is reported by the edit notice, like
+  // any other edit. Returns whether a load was submitted, so the view root can resync its own view state
+  // (e.g. the current space) to the new scene's spaces.
   load(): boolean {
     const saved = loadScene();
     if (!saved) {
-      this.status = "no saved scene";
+      this.reportFailure("load scene", "there is no saved scene");
       return false;
     }
-    const failed = (why: string): void => {
-      this.notice = `Your saved scene can't be loaded: ${why}. The current scene is unchanged.`;
-    };
     if (!saved.scene) {
-      failed(saved.problem);
+      this.notice = `Your saved scene can't be loaded: ${saved.problem}. The current scene is unchanged.`;
       return false;
     }
     this.notice = "";
-    this.replaceTopology("load scene", saved.scene, failed);
+    this.replaceTopology("load scene", saved.scene);
     return true;
   }
 
@@ -729,9 +750,9 @@ export class SceneSession {
             this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
           },
           onTopologyAccepted: (transaction, derived) =>
-            this.#receiveTopology("accepted", transaction, { derived }),
+            this.receiveTopology("accepted", transaction, { derived }),
           onTopologyRejected: (transaction, message) =>
-            this.#receiveTopology("rejected", transaction, { message }),
+            this.receiveTopology("rejected", transaction, { message }),
           onTopologyInstalled: () => {
             this.applyTrackState();
             this.#refreshAllWaveforms();

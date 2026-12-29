@@ -39,6 +39,7 @@
   import { pickSocketTarget, resolveSocketTargets, type SocketPick } from "./patch-targets";
   import { beginPointerSession } from "./pointer-session";
   import { pointerKind } from "./stage-gestures";
+  import EditNotice from "./widgets/EditNotice.svelte";
   import CablePass from "./widgets/CablePass.svelte";
   import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
   import * as placement from "./placement";
@@ -496,10 +497,11 @@
     const facing = rackById(scene, id)?.facing;
     if (facing) void startFlip(id, facing);
   }
-  // Ejection: all-or-nothing; a failure leaves the scene untouched and is reported on the
-  // status line. Disabled while the rack is flipping (an ejected unit would change transition owner mid-flip).
+  // Ejection: all-or-nothing; a failure leaves the scene untouched and is reported in
+  // the edit notice. Disabled while the rack is flipping (an ejected unit would change transition owner mid-flip).
   const reportEjection = (what: string, plan: EjectionPlan): void => {
-    if (!plan.ok) session.status = `${what} failed: ${plan.reason.replaceAll("-", " ")}`;
+    if (plan.ok) session.dismissFailure();
+    else session.reportFailure(what, plan.reason.replaceAll("-", " "));
   };
   const flipping = (id: string): boolean =>
     transitionForObject(scene, presentation, id) !== undefined;
@@ -672,14 +674,6 @@
               .filter(Boolean)
               .join(" · ")}</span
           >
-          {#if session.topology.outcome.kind === "rejected"}
-            <button type="button" onclick={() => session.retryTopology()}
-              >Retry topology change</button
-            >
-          {:else if session.topology.outcome.kind === "unknown"}
-            <button type="button" onclick={() => session.recoverTopology()}>Recover topology</button
-            >
-          {/if}
         </div>
       </details>
     {/if}
@@ -1042,6 +1036,8 @@
           {/if}
         {/snippet}
       </WorldView>
+
+      <EditNotice {session} {patch} />
 
       {#if pendingSourceName}
         <!-- Cross-view patch in progress: a cable end is held from a click on a source jack. Turn to

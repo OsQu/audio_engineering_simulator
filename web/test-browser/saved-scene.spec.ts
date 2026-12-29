@@ -86,17 +86,21 @@ test("loading a bad save leaves the current scene playing", async ({ page }) => 
   const refused = JSON.stringify(await badCable(page));
   await page.goto("/");
   await start(page);
-  for (const [raw, why] of [
-    ["{oops", "isn't valid JSON"],
-    [refused, "resistance (ohms) is -1"],
-  ]) {
-    await seedSave(page, raw);
-    await sceneMenu(page, "load");
-    await expect(page.getByRole("alert")).toContainText(why);
-    await expectEngineAlive(page);
-    await page.getByRole("button", { name: "Dismiss" }).click();
-    await expect(page.getByRole("alert")).toHaveCount(0);
-  }
+  await seedSave(page, "{oops");
+  await sceneMenu(page, "load");
+  const banner = page.getByRole("alert");
+  await expect(banner).toContainText("isn't valid JSON");
+  await expectEngineAlive(page);
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  await expect(banner).toHaveCount(0);
+
+  await seedSave(page, refused);
+  await sceneMenu(page, "load");
+  const rejection = page.locator('[data-edit-notice="rejected"]');
+  await expect(rejection).toContainText("resistance (ohms) is -1");
+  await expect(banner).toHaveCount(0); // said once
+  await rejection.getByRole("button", { name: "Dismiss" }).click();
+  await expectEngineAlive(page);
 });
 
 test("a failed save tells the user", async ({ page }) => {
@@ -132,5 +136,8 @@ test("a bench URL that can't be used opens a fresh bench", async ({ page }) => {
     await page.goto(`/devices/computer?s=${query}`);
     await expect(page.getByRole("alert")).toContainText(why, { timeout: 15000 });
     await expect(page.getByLabel("monitored output")).toHaveValue("spk:0");
+    // The fresh bench did load, so there is nothing left to report or to load by hand.
+    await expect(page.locator("[data-edit-notice]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Load / })).toHaveCount(0);
   }
 });
