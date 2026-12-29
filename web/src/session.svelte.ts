@@ -15,6 +15,7 @@ import {
 import { DawController } from "./daw";
 import type { DawUi } from "./device-ui";
 import { busyReason, type EditFailure } from "./edit-notice";
+import { misfitGear } from "./effective-placement";
 import {
   type ControlMessage,
   type EngineControl,
@@ -656,22 +657,24 @@ export class SceneSession {
       this.reportFailure("load scene", "there is no saved scene");
       return false;
     }
-    if (!saved.scene) {
-      this.notice = `Your saved scene can't be loaded: ${saved.problem}. The current scene is unchanged.`;
+    const problem = saved.scene ? misfitGear(saved.scene, this.catalog) : saved.problem;
+    if (!saved.scene || problem) {
+      this.notice = `Your saved scene can't be loaded: ${problem}. The current scene is unchanged.`;
       return false;
     }
-    this.notice = "";
-    this.replaceTopology("load scene", saved.scene);
-    return true;
+    const submitted = this.replaceTopology("load scene", saved.scene);
+    if (submitted) this.notice = "";
+    return submitted;
   }
 
   reload(): void {
     this.proposeTopology("reload scene", () => {});
   }
 
-  // The engine reported an error. Before it is ready, that means it refused to start: if that was the
-  // saved scene's doing, start again on the fallback scene; with nothing left to try, say so.
-  async #engineError(message: string, onReady: OnReady): Promise<void> {
+  // The engine reported an error, or came up on a saved scene the studio can't show in full. Before it is
+  // ready, that ends this start: if the saved scene may be to blame, start again on the fallback scene;
+  // with nothing left to try, say so.
+  async #startFailed(message: string, onReady: OnReady): Promise<void> {
     if (this.ready || this.#disposed) return;
     const fallback = this.#fallback;
     this.#fallback = null;
@@ -689,7 +692,13 @@ export class SceneSession {
   }
 
   // The engine is live on the current scene: adopt what it reports and match it to the saved state.
-  #engineReady(r: ReadyMessage, send: (msg: ControlMessage) => void): void {
+  #engineReady(r: ReadyMessage, send: (msg: ControlMessage) => void, onReady: OnReady): void {
+    // Only a saved scene has a fallback, and this check needs the catalog that just arrived.
+    const misfit = this.#fallback && misfitGear(this.scene, r.catalog);
+    if (misfit) {
+      void this.#startFailed(misfit, onReady);
+      return;
+    }
     this.#fallback = null; // the initial scene builds
     this.catalog = r.catalog;
     this.cables = r.cables;
@@ -704,6 +713,7 @@ export class SceneSession {
     this.#heldMoves.settle(send, this.paramValues);
     this.applyTrackState(); // match the fresh recorder to the scene's track model
     this.#refreshAllWaveforms(); // show any takes already on disk
+    onReady(r, send);
   }
 
   // Bring the engine up: instantiate the worklet with the current patch + monitor volume, wire the
@@ -780,10 +790,9 @@ export class SceneSession {
               ?.recordStopped(device, track, header)
               .then(() => this.#refreshWaveform(device, track));
           },
-          onError: (message) => void this.#engineError(message, onReady),
+          onError: (message) => void this.#startFailed(message, onReady),
           onReady: (r: ReadyMessage, sendFn) => {
-            this.#engineReady(r, sendFn);
-            onReady(r, sendFn);
+            this.#engineReady(r, sendFn, onReady);
           },
         },
         this.volume,

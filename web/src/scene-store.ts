@@ -14,7 +14,8 @@ import { assertSceneBody, SceneFormatError } from "./scene-parse";
 import type { Room, Vec3, Wall } from "./spatial";
 import studioSpaces from "./studio-spaces.json";
 
-/** Bump when a saved scene can no longer load correctly; old saves are discarded. */
+/** Bump when a saved scene can no longer load correctly. An old save is then reported and replaced by the
+ *  default scene, but stays stored until the user saves. */
 export const SCHEMA_VERSION = 18;
 
 /** A space (room) in the studio — a UI grouping over the one engine graph (the engine never knows
@@ -324,15 +325,33 @@ export function saveScene(scene: Scene): void {
   localStorage.setItem(STORAGE_KEY, serializeScene(scene));
 }
 
+/** The first thing the studio would hide without a word because the place it stands in doesn't exist, or
+ *  `undefined`. A mounted device stands where its rack does. Whether it fits its slot needs the catalog
+ *  (see `misfitGear`). */
+function unplacedGear({ ui, patch }: Scene): string | undefined {
+  const spaces = new Set(ui.spaces.map((s) => s.id));
+  const racks = new Set(ui.racks.map((r) => r.id));
+  const lostRack = ui.racks.find((r) => !spaces.has(r.space));
+  if (lostRack) return `rack "${lostRack.id}" is in a room that doesn't exist`;
+  for (const { id } of patch.devices) {
+    if (!Object.hasOwn(ui.placements, id)) return `device "${id}" isn't placed in any room`;
+    const { rack, space } = ui.placements[id];
+    if (rack && !racks.has(rack.id)) return `device "${id}" is in a rack that doesn't exist`;
+    if (!rack && !spaces.has(space)) return `device "${id}" is in a room that doesn't exist`;
+  }
+}
+
 /** Read the saved scene, or `null` if nothing is saved. Reading never changes what is stored, so an
  *  unreadable save stays until the user saves over it. */
 export function loadScene(): SceneRead | null {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (raw === null) return null;
   const read = readScene(raw);
-  // Only the bench runs without rooms; the studio shows gear by the room it stands in.
-  if (read.scene?.ui.spaces.length === 0) return { problem: "it has no rooms" };
-  return read;
+  if (!read.scene) return read;
+  // Only the bench runs without rooms or placements; the studio shows gear by the room it stands in.
+  if (read.scene.ui.spaces.length === 0) return { problem: "it has no rooms" };
+  const problem = unplacedGear(read.scene);
+  return problem ? { problem } : read;
 }
 
 /** What to tell the user when the saved scene is replaced by the default one. */

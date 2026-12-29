@@ -13,8 +13,9 @@
 //!    the scene. Only later changes, which arrive over the host's param queue, de-zipper.
 //!
 //! Everything fallible lives here, off the audio thread: an unknown type, a dangling device reference,
-//! a port out of range, a config, param or cable value outside its limits, or an engine [`CompileError`] (domain mismatch, cycle, …) becomes a
-//! [`BuildError`] — never a panic. The caller (the worklet) turns that into a legible message.
+//! a port out of range, a config, param or cable value outside its limits, or an engine
+//! [`CompileError`] (domain mismatch, cycle, …) becomes a [`BuildError`] — never a panic. The caller
+//! (the worklet) turns that into a legible message.
 
 use std::collections::BTreeMap;
 use std::fmt;

@@ -144,3 +144,12 @@ export function resolveEffectivePlacement(
       }
     : { kind: "unresolved", diagnostic: "missing-room" };
 }
+
+/** The first mounted device the studio would hide because it doesn't fit its rack slot, or `undefined`. */
+export function misfitGear(scene: Scene, catalog: DeviceDescriptor[]): string | undefined {
+  const misfit = scene.patch.devices.find(({ id }) => {
+    const placed = resolveEffectivePlacement(scene, catalog, id);
+    return placed.kind === "unresolved" && placed.diagnostic === "invalid-rack-slot";
+  });
+  return misfit && `device "${misfit.id}" doesn't fit its rack slot`;
+}

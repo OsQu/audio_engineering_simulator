@@ -160,4 +160,10 @@ const sceneBody = object({ ui: object(uiFields), patch });
  *  @throws {SceneFormatError} naming the first field that doesn't. */
 export function assertSceneBody(value: unknown): asserts value is Pick<Scene, "ui" | "patch"> {
   sceneBody(value, "scene");
+  const { ui, patch } = value as Pick<Scene, "ui" | "patch">;
+  // The stage keys racks and devices together, so an id shared across the two lists throws as well.
+  const devices = new Set(patch.devices.map((d) => d.id));
+  ui.racks.forEach(({ id }, i) => {
+    if (devices.has(id)) expected(`an id no device has, not "${id}"`, `scene.ui.racks[${i}].id`);
+  });
 }

@@ -187,6 +187,14 @@ describe("a malformed save", () => {
       expect(readScene(serializeScene(scene)).problem).toContain("expected no duplicates");
     }
   });
+
+  it("rejects a rack and a device sharing an id, since the stage lists them together", () => {
+    const scene = fullScene();
+    scene.ui.racks.push({ ...scene.ui.racks[0], id: "synth" });
+    expect(readScene(serializeScene(scene)).problem).toBe(
+      'scene.ui.racks[1].id: expected an id no device has, not "synth"',
+    );
+  });
 });
 
 describe("the stored scene", () => {
@@ -223,6 +231,35 @@ describe("the stored scene", () => {
       expect(notice).toMatch(/can't be used/);
       expect(stored.get(KEY)).toBe(raw);
     }
+  });
+});
+
+describe("gear the studio couldn't show", () => {
+  const cases: [string, (s: Scene) => void, string][] = [
+    ["no placements", (s) => (s.ui.placements = {}), 'device "ctrl" isn\'t placed'],
+    // An id that every object inherits a property for.
+    ["an inherited key", (s) => (s.patch.devices[0].id = "toString"), 'device "toString"'],
+    ["an unknown room", (s) => (s.ui.placements.synth.space = "attic"), 'device "synth"'],
+    ["an unknown rack", (s) => (s.ui.racks = []), 'device "spk"'],
+    ["a rack in an unknown room", (s) => (s.ui.racks[0].space = "attic"), 'rack "rack"'],
+  ];
+  it.each(cases)("is reported: %s", (_, edit, problem) => {
+    const scene = fullScene();
+    edit(scene);
+    vi.stubGlobal("localStorage", { getItem: () => serializeScene(scene) });
+    expect(loadScene()?.problem).toContain(problem);
+    vi.unstubAllGlobals();
+    // A bench has no placements, so reading one doesn't ask for them.
+    expect(readScene(serializeScene(scene)).problem).toBeUndefined();
+  });
+
+  it("allows what a mounted device or a removed one leaves behind", () => {
+    const scene = fullScene();
+    scene.ui.placements.spk.space = "attic"; // mounted: its rack says where it is
+    scene.ui.placements.gone = { ...scene.ui.placements.synth, space: "attic" };
+    vi.stubGlobal("localStorage", { getItem: () => serializeScene(scene) });
+    expect(loadScene()?.problem).toBeUndefined();
+    vi.unstubAllGlobals();
   });
 });
 
