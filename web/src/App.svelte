@@ -6,9 +6,9 @@
 
   import type { DeviceDescriptor, PortKind } from "./catalog";
   import { descriptorFor, isPlayable } from "./catalog";
-  import { deviceUi, focusUi } from "./device-ui";
+  import { deviceUi } from "./device-ui";
   import { faceplateProps } from "./faceplate-props";
-  import { hasFocusSurface, isFocusable } from "./focus";
+  import { isFocusable } from "./focus";
   import { skinFor } from "./skin";
   import { fmtReading } from "./widgets/format";
   import { wireKeyboardInput } from "./keyboard-input.svelte";
@@ -46,10 +46,11 @@
   import * as placement from "./placement";
   import { connectionLosses } from "./bench-watch";
   import * as sceneOps from "./scene-ops";
-  import { footprint, type Room, type Wall } from "./spatial";
+  import type { Room, Wall } from "./spatial";
   import Cable from "./widgets/Cable.svelte";
   import CableInspector from "./widgets/CableInspector.svelte";
   import FloatingWindow from "./widgets/FloatingWindow.svelte";
+  import FocusSurface from "./widgets/FocusSurface.svelte";
   import Notice from "./widgets/Notice.svelte";
   import Vu from "./widgets/Vu.svelte";
   import WorldView from "./widgets/WorldView.svelte";
@@ -66,7 +67,6 @@
   } from "./presentation-state";
   import type { DeviceFacing } from "./scene-store";
   import {
-    faceInstanceId,
     type ResolvedFace,
     type ResolvedObject,
     resolveFaces,
@@ -402,9 +402,6 @@
     h: number;
   }
   let openWindows = $state<FocusWindow[]>([]);
-  // The on-screen width a magnified physical faceplate is zoomed to in a focus window (its mm footprint
-  // scaled up to this px width — a comfortable size; the window body scrolls if it doesn't fit).
-  const FOCUS_FACE_WIDTH_PX = 720;
 
   function openWindow(id: string): void {
     const i = openWindows.findIndex((w) => w.id === id);
@@ -1005,7 +1002,7 @@
                    and the flip owner (its rack when mounted) the lifecycle adapter waits on. -->
               {@const Faceplate = deviceUi(device.typeId)}
               <div
-                class="face-slot frame"
+                class="face-slot"
                 use:faceGeometry={{
                   registrar: patch,
                   face: face.id,
@@ -1051,48 +1048,6 @@
         />
       {/if}
 
-      <!-- The device's focus surface (its dedicated one — e.g. a console — or a zoomed physical faceplate),
-           rendered into a focus window. The surface reuses the same descriptor-driven Panel props as the
-           in-world panel. -->
-      {#snippet deviceSurface(device: DeviceInstance, desc: DeviceDescriptor)}
-        {@const Surface = focusUi(device.typeId)}
-        {#snippet focusFace()}
-          <Surface
-            {...faceplateProps(session, device.id, desc)}
-            heldNotes={session.heldNotes}
-            notesDriven={sceneOps.eventsInputDriven(scene, desc, device.id)}
-            onNote={(on, note) => session.playNote(device.id, on, note)}
-            daw={session.dawUi(device.id)}
-          />
-        {/snippet}
-        <div class="focus-body">
-          {#if hasFocusSurface(device.typeId)}
-            <!-- Dedicated software surface (console / routing matrix): its own UI scale. -->
-            {@render focusFace()}
-          {:else}
-            <!-- Physical faceplate: a zoomed physical view — laid out at its real mm footprint, scaled
-                 up to a comfortable width so the mm-sized controls read large (a sizer carries the
-                 scaled extent, as on the bench). -->
-            {@const fp = footprint(desc.formFactor)}
-            {@const zoom = FOCUS_FACE_WIDTH_PX / fp.width}
-            <div
-              class="focus-zoom-sizer"
-              style:width="{fp.width * zoom}px"
-              style:height="{fp.height * zoom}px"
-            >
-              <div
-                class="focus-zoom"
-                style:width="{fp.width}px"
-                style:height="{fp.height}px"
-                style:transform="scale({zoom})"
-              >
-                {@render focusFace()}
-              </div>
-            </div>
-          {/if}
-        </div>
-      {/snippet}
-
       <!-- Focus windows: sit down at one or more devices. Non-modal, moveable/resizable, and stacked (the
            array order is the z-order) so the scene underneath stays live while windows are open. Each
            resolves its device live and renders nothing if it's gone (the prune effect then drops it). -->
@@ -1109,16 +1064,7 @@
             onActivate={() => activateWindow(win.id)}
             onClose={() => closeWindow(win.id)}
           >
-            <!-- A focus copy is its own non-patchable face instance: its jacks share the stage's keys
-                 but can never start or land a cable. -->
-            <div
-              class="face-slot"
-              data-face-instance={faceInstanceId({ kind: "focus", windowId: win.id }, r.device.id)}
-              data-face-state="presented"
-              data-interaction="disabled"
-            >
-              {@render deviceSurface(r.device, r.desc)}
-            </div>
+            <FocusSurface {session} device={r.device.id} desc={r.desc} windowId={win.id} />
           </FloatingWindow>
         {/if}
       {/each}
@@ -1416,14 +1362,9 @@
     cursor: pointer;
     outline: none;
   }
-  /* A face slot only carries presentation identity + state for the lifecycle/patch adapters; it must not
-     add a box between the world item (or focus window) and the chassis that fills it. */
+  /* A face slot carries presentation identity + state for the lifecycle/patch adapters. It is also the
+     frame its socket geometry is measured against: exactly the chassis box. */
   .face-slot {
-    display: contents;
-  }
-  /* A stage slot is the frame its socket geometry is measured against: exactly the chassis box. */
-  .face-slot.frame {
-    display: block;
     width: 100%;
     height: 100%;
   }
@@ -1526,36 +1467,6 @@
   }
   /* Cable inspector strip (shown when a cable is selected). */
   /* Floats over the stage (bottom-centre) rather than taking layout space, so the world stays full. */
-  /* Device focus windows live in FloatingWindow (moveable/resizable, non-modal, stacked at z 30+). The
-     rules below style only the *content* rendered into a window's body: the surface layout and the zoomed
-     physical faceplate. */
-  .focus-body {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1.2rem;
-  }
-  /* Blow the panel up to fill the window: the in-world panel is sized small for the world, but the focus
-     window has room, so let it grow. */
-  .focus-body :global(.panel) {
-    width: 100%;
-    min-height: 220px;
-  }
-  /* A magnified physical faceplate: the inner box is laid out at the device's real mm footprint and scaled
-     up (transform-origin top-left); the sizer carries the scaled extent so the window lays out around it.
-     The panel fills the mm footprint box (overriding the dedicated-surface min-height above). */
-  .focus-zoom-sizer {
-    position: relative;
-    flex: none;
-  }
-  .focus-zoom {
-    transform-origin: top left;
-  }
-  .focus-zoom :global(.panel) {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-  }
   /* Global levels & losses panel — live meter readings + static connection losses. */
   .levels {
     margin: 0.6rem 0;
