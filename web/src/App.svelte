@@ -55,16 +55,8 @@
   import Vu from "./widgets/Vu.svelte";
   import WorldView from "./widgets/WorldView.svelte";
   import type { WorldApi } from "./world-api";
-  import { tick, untrack } from "svelte";
-  import { awaitFlip } from "./face-lifecycle";
+  import { FlipController } from "./flip-controller.svelte";
   import { faceGeometry, geometryContent } from "./face-geometry";
-  import {
-    beginFlip,
-    cancelFlip,
-    createPresentationState,
-    finishFlip,
-    unmountPresentation,
-  } from "./presentation-state";
   import type { DeviceFacing } from "./scene-store";
   import {
     type ResolvedFace,
@@ -168,17 +160,17 @@
   );
 
   // --- Presented faces -----------------------------------------------------------------
-  // The studio's flip state: pure, generation-guarded (presentation-state.ts). A flip writes the durable
-  // facing at once — the chassis animates toward it — and the resolved face stays on its settled side,
-  // non-patchable, with every physical lead touching it suppressed, until the generation's CSS
-  // transition reports back through `awaitFlip`. No timer decides completion.
-  let presentation = $state.raw(createPresentationState());
+  // The studio's flips: a rack's mounted devices turn with it, and the top view presents no face at all.
+  const flips = new FlipController({
+    root: () => worldApi?.stageRoot(),
+    presented: () => (currentView === "top" ? [] : placedItems.map((it) => it.id)),
+  });
   const studioFaces = $derived.by((): Map<string, ResolvedFace> => {
     const faces = resolveFaces({
       kind: "studio",
       scene,
       catalog: session.catalog,
-      presentation,
+      presentation: flips.presentation,
       space: currentSpace,
       view: currentView,
       preview: placementPreview ?? undefined,
@@ -201,33 +193,6 @@
     studioObjects.flatMap(({ id, rect, layer }) => (rect ? [{ id, rect, layer }] : [])),
   );
 
-  async function startFlip(owner: string, to: DeviceFacing): Promise<void> {
-    const started = beginFlip(presentation, owner, to);
-    presentation = started.state;
-    await tick(); // the flipper now carries the new facing, so its transition has started
-    awaitFlip(
-      worldApi?.stageRoot() ?? document,
-      owner,
-      started.generation,
-      (generation) => {
-        presentation = finishFlip(presentation, owner, generation);
-      },
-      (generation) => {
-        presentation = cancelFlip(presentation, owner, generation);
-      },
-    );
-  }
-
-  // A flip owner that is no longer presented (another wall/space, top view, removed) unmounts: its
-  // in-flight generation is invalidated so a late event from the torn-down DOM can't settle anything.
-  $effect(() => {
-    const presented = new Set(currentView === "top" ? [] : placedItems.map((it) => it.id));
-    const flips = untrack(() => presentation.flips);
-    for (const owner of Object.keys(flips)) {
-      if (!presented.has(owner)) presentation = unmountPresentation(presentation, owner);
-    }
-  });
-
   // --- Patch cables --------------------------------------------------------------------
   // A stable key for a connection (its two endpoints), for the {#each} in the cable overlay.
   const connKey = sceneOps.connKey;
@@ -243,7 +208,7 @@
       ctx: layout(),
       faces: studioFaces,
       objects: studioObjects,
-      presentation,
+      presentation: flips.presentation,
       geometry: patch.geometry,
       preview: placementPreview ?? undefined,
       worldToSurface: api.worldToSurface,
@@ -488,12 +453,12 @@
   function toggleFlip(id: string): void {
     sceneOps.toggleFlip(scene, id);
     const facing = scene.ui.placements[id]?.facing;
-    if (facing) void startFlip(id, facing);
+    if (facing) void flips.start(id, facing);
   }
   function toggleRackFlip(id: string): void {
     sceneOps.toggleRackFlip(scene, id);
     const facing = rackById(scene, id)?.facing;
-    if (facing) void startFlip(id, facing);
+    if (facing) void flips.start(id, facing);
   }
   // Ejection: all-or-nothing; a failure leaves the scene untouched and is reported in
   // the edit notice. Disabled while the rack is flipping (an ejected unit would change transition owner mid-flip).
@@ -502,7 +467,7 @@
     else session.reportFailure(what, plan.reason.replaceAll("-", " "));
   };
   const flipping = (id: string): boolean =>
-    transitionForObject(scene, presentation, id) !== undefined;
+    transitionForObject(scene, flips.presentation, id) !== undefined;
   const unmount = (id: string): void =>
     reportEjection(`eject ${id}`, sceneOps.unmount(scene, session.catalog, id));
 

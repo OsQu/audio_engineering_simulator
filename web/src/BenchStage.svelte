@@ -46,18 +46,10 @@
   import type { SurfacePoint, WorldApi } from "./world-api";
   import { BENCH_DEVICE } from "./workbench-scene";
   import { benchCableInput, benchVisibleFaces } from "./view-resolver";
-  import { tick, untrack } from "svelte";
-  import { awaitFlip } from "./face-lifecycle";
+  import { FlipController } from "./flip-controller.svelte";
   import { faceGeometry, geometryContent } from "./face-geometry";
   import { geometryKey, type ProjectedSlot } from "./socket-geometry";
   import type { DeviceFacing } from "./scene-store";
-  import {
-    beginFlip,
-    cancelFlip,
-    createPresentationState,
-    finishFlip,
-    unmountPresentation,
-  } from "./presentation-state";
   import {
     faceInstanceId,
     LAYER_Z,
@@ -171,16 +163,17 @@
     }, 300);
   }
   // --- Presented faces ---------------------------------------------------------------
-  // The bench's flip state, as in the studio (App): the durable facing changes at once, the resolved face
-  // stays settled + non-patchable with its leads hidden until the generation's transition reports back.
   // The DUT's front/back slots never flip; only a supporting device's single slot does.
-  let presentation = $state.raw(createPresentationState());
+  const flips = new FlipController({
+    root: () => surface,
+    presented: () => devices.map((d) => d.id),
+  });
   const benchFaces = $derived.by((): Map<string, ResolvedFace> => {
     const faces = resolveFaces({
       kind: "workbench",
       scene: session.scene,
       catalog: session.catalog,
-      presentation,
+      presentation: flips.presentation,
       dutId: BENCH_DEVICE,
     });
     return new Map(faces.map((face) => [face.id, face]));
@@ -193,32 +186,10 @@
       ),
     );
 
-  async function flipDevice(id: string): Promise<void> {
+  function flipDevice(id: string): void {
     toggleBenchFacing(session.scene, id);
-    const started = beginFlip(presentation, id, effectiveFacing(session.scene, id));
-    presentation = started.state;
-    await tick(); // the flipper now carries the new facing, so its transition has started
-    awaitFlip(
-      surface ?? document,
-      id,
-      started.generation,
-      (generation) => {
-        presentation = finishFlip(presentation, id, generation);
-      },
-      (generation) => {
-        presentation = cancelFlip(presentation, id, generation);
-      },
-    );
+    void flips.start(id, effectiveFacing(session.scene, id));
   }
-
-  // A removed device's in-flight flip is invalidated, so its torn-down DOM can't settle anything.
-  $effect(() => {
-    const present = new Set(devices.map((d) => d.id));
-    const flips = untrack(() => presentation.flips);
-    for (const owner of Object.keys(flips)) {
-      if (!present.has(owner)) presentation = unmountPresentation(presentation, owner);
-    }
-  });
 
   // --- Physical objects & interaction layer ---------------------------------------------
   // Each device group's paint layer is resolver-owned (resolveBenchObjects): the both-faced DUT and a
@@ -350,7 +321,7 @@
       dutId: BENCH_DEVICE,
       objects: [...benchObjects.values()],
       slots: benchSlotMap,
-      presentation,
+      presentation: flips.presentation,
       geometry: patch.geometry,
     }),
   );
