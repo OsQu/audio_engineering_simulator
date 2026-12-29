@@ -65,7 +65,7 @@ export interface DawUi {
 
 /** The props every faceplate/focus-surface component accepts — the same shape `App` feeds `Panel`
  *  today (the generic `Panel` additionally accepts an optional `children` embellishment, so it remains
- *  assignable here). Values/readings/edits flow through the per-device closures `App` builds. */
+ *  assignable here). Values/readings/edits flow through the closures `faceplateProps` builds. */
 export interface DeviceUiProps {
   /** Device instance id — tags jacks so the cable layer can locate them. */
   device: string;
@@ -91,7 +91,7 @@ export interface DeviceUiProps {
   onConfig?: (key: string, value: number) => void;
   // --- Note-play seam (focus render only) -------------------------------------------------------------
   // A playable focus surface (the MIDI controller) composes an on-screen `Keybed` from these. The
-  // in-world faceplate leaves them unset; `App`/`Workbench` populate them for the *focused* device only.
+  // in-world faceplate leaves them unset; `FocusSurface` populates them.
   /** MIDI notes currently sounding (from mouse/QWERTY/MIDI), for the keybed's key highlight. */
   heldNotes?: number[];
   /** Whether this device's events input is cable-driven (a patched controller performs it) — the keybed

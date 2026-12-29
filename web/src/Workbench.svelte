@@ -6,19 +6,17 @@
   // requested typeId against that catalog — hot-swapping to the bench scene (the device-under-test plus a
   // fixed supporting cast: synth source + DA + speaker, unwired) or falling back to the catalog index.
   // Audio resumes on the first interaction; the user patches source→DUT→monitor by hand.
-  import { faceInstanceId } from "./view-resolution";
-  import { focusUi } from "./device-ui";
-  import { hasFocusSurface, isFocusable } from "./focus";
+  import { isFocusable } from "./focus";
   import { wireKeyboardInput } from "./keyboard-input.svelte";
   import { PatchController } from "./patch-controller.svelte";
   import { resolveEffectivePlacement, type PlacementPreview } from "./effective-placement";
   import { addBenchDevice, eventsInputDriven, newDeviceId, removeDevice } from "./scene-ops";
   import { SceneSession } from "./session.svelte";
-  import { footprint } from "./spatial";
   import { decodeScene, encodeScene } from "./url-scene";
   import BenchStage from "./BenchStage.svelte";
   import DebugPanel from "./DebugPanel.svelte";
   import EditNotice from "./widgets/EditNotice.svelte";
+  import FocusSurface from "./widgets/FocusSurface.svelte";
   import Keybed from "./widgets/Keybed.svelte";
   import Notice from "./widgets/Notice.svelte";
   import type { WorldApi } from "./world-api";
@@ -280,8 +278,7 @@
   // --- Device focus mode (sit down at a device) -----------------------------------------------------
   // The same large interaction surface the scene view opens — for the 8i6 it's the Focusrite
   // Control routing matrix, which is how you actually route an input to an analog output on the bench.
-  // Reuses the shared focusUi / isFocusable machinery; note input follows focus to the focused device.
-  const FOCUS_FACE_WIDTH_PX = 720;
+  // Draws the shared FocusSurface; note input follows focus to the focused device.
   let focusedDevice = $state<string | null>(null);
   let focusSurfaceEl = $state<HTMLElement | undefined>();
   const focused = $derived.by(() => {
@@ -427,7 +424,6 @@
     {/if}
     {#if focused}
       {@const f = focused}
-      {@const Surface = focusUi(f.device.typeId)}
       <!-- Device focus overlay — the same large surface the scene view opens. For the 8i6
            this is the Focusrite Control routing matrix; click the backdrop or press Esc to leave. -->
       <div
@@ -456,56 +452,7 @@
               Close
             </button>
           </header>
-          {#snippet focusFace()}
-            <Surface
-              device={f.device.id}
-              typeId={f.device.typeId}
-              name={f.desc.name}
-              params={f.desc.params}
-              ports={f.desc.ports}
-              readouts={f.desc.readouts}
-              configs={f.desc.configs}
-              matrix={f.desc.matrix}
-              recorder={f.desc.recorder}
-              valueFor={(id) => session.paramValue(f.device.id, f.desc, id)}
-              readingFor={(id) => session.readingFor(f.device.id, id)}
-              onParam={(p, v) => session.onParamInput(f.device.id, p, v)}
-              configFor={(k) => session.configValue(f.device.id, f.desc, k)}
-              onConfig={(k, v) => session.onConfigInput(f.device.id, k, v)}
-              heldNotes={session.heldNotes}
-              notesDriven={eventsInputDriven(session.scene, f.desc, f.device.id)}
-              onNote={(on, note) => session.playNote(f.device.id, on, note)}
-              daw={session.dawUi(f.device.id)}
-            />
-          {/snippet}
-          <!-- The focus copy is its own non-patchable face instance (its jacks share the bench's keys). -->
-          <div
-            class="focus-body"
-            data-face-instance={faceInstanceId({ kind: "focus", windowId: "bench" }, f.device.id)}
-            data-face-state="presented"
-            data-interaction="disabled"
-          >
-            {#if hasFocusSurface(f.device.typeId)}
-              {@render focusFace()}
-            {:else}
-              {@const fp = footprint(f.desc.formFactor)}
-              {@const zoom = FOCUS_FACE_WIDTH_PX / fp.width}
-              <div
-                class="focus-zoom-sizer"
-                style:width="{fp.width * zoom}px"
-                style:height="{fp.height * zoom}px"
-              >
-                <div
-                  class="focus-zoom"
-                  style:width="{fp.width}px"
-                  style:height="{fp.height}px"
-                  style:transform="scale({zoom})"
-                >
-                  {@render focusFace()}
-                </div>
-              </div>
-            {/if}
-          </div>
+          <FocusSurface {session} device={f.device.id} desc={f.desc} windowId="bench" />
         </div>
       </div>
     {/if}
@@ -674,29 +621,6 @@
     border-radius: var(--ae-radius-control);
     cursor: pointer;
   }
-  .focus-body {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1.2rem;
-  }
-  .focus-body :global(.panel) {
-    width: 100%;
-    min-height: 220px;
-  }
-  .focus-zoom-sizer {
-    position: relative;
-    flex: none;
-  }
-  .focus-zoom {
-    transform-origin: top left;
-  }
-  .focus-zoom :global(.panel) {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-  }
-
   /* The Debug toggle in the header is the always-visible open/close control (chip-styled like the other
      header buttons). */
   .debug-toggle {

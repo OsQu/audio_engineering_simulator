@@ -1,26 +1,46 @@
 <script lang="ts">
-  // The shared **device hover header**: a slim toolbar that floats just above a device's top edge,
-  // hidden until the device is hovered, holding that device's chrome controls (the scene view's
-  // open/flip/space/remove; the bench's rotate). One place, used by both view roots — the scene
-  // (WorldView) and the flat bench (BenchStage) — so a device's controls read the same everywhere and
-  // never clutter the faceplate.
-  //
-  // This component owns the bar's *appearance* + its hidden/transition default; the **host** device
-  // container owns the *reveal trigger*, because the thing you hover differs per view (WorldView's
-  // `.device` vs the bench's `.device-group`). A host reveals the bar with, e.g.:
-  //   .device:hover :global(.device-chrome), .device:focus-within :global(.device-chrome) {
-  //     opacity: 1; transform: none; pointer-events: auto;
-  //   }
-  // The host must be `position: relative` (the bar is absolutely positioned against it) and must not clip
-  // its top overflow (the bar sits above the chassis).
+  // The hover toolbar of one object: a slim bar just above its top edge, holding that object's chrome
+  // controls (the studio's open/flip/space/remove; the bench's open/rotate/remove). Both stages draw it in
+  // their interaction layer, never inside the chassis, so revealing it can't raise or trap a chassis. The
+  // stage positions the anchor (a zero-height box spanning the chassis' top edge) and calls the same
+  // `reveal` from the chassis' own pointer and focus events; everything else about the bar is here.
   import type { Snippet } from "svelte";
+  import type { ToolbarReveal } from "../toolbar-reveal.svelte";
 
-  let { children }: { children: Snippet } = $props();
+  interface Props {
+    /** The object the controls act on. */
+    id: string;
+    /** What to call it in the toolbar's accessible name. */
+    name: string;
+    reveal: ToolbarReveal;
+    /** Inline position of the anchor, in the stage's surface coordinates. */
+    anchor: string;
+    children: Snippet;
+  }
+  let { id, name, reveal, anchor, children }: Props = $props();
 </script>
 
-<div class="device-chrome" data-pointer-blocker>{@render children()}</div>
+<div
+  class="object-chrome"
+  data-chrome-for={id}
+  role="toolbar"
+  tabindex="-1"
+  aria-label="{name} controls"
+  class:open={reveal.open === id}
+  style={anchor}
+  onpointerenter={() => reveal.show(id)}
+  onpointerleave={() => reveal.hideSoon(id)}
+  onfocusin={() => reveal.show(id)}
+  onfocusout={() => reveal.hideSoon(id)}
+>
+  <div class="device-chrome" data-pointer-blocker>{@render children()}</div>
+</div>
 
 <style>
+  .object-chrome {
+    position: absolute;
+    height: 0;
+  }
   .device-chrome {
     position: absolute;
     bottom: 100%; /* sit flush above the device's top edge (no gap ⇒ no hover flicker crossing onto it) */
@@ -35,8 +55,7 @@
     border: 1px solid var(--ae-line-panel);
     border-radius: var(--ae-radius-control) var(--ae-radius-control) 0 0;
     box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.4);
-    /* Hidden until the host reveals it (see the header comment); the host's rule wins on specificity.
-       It slides *down* into place, so mid-reveal it never overlaps the chassis top it sits on — a press
+    /* It slides *down* into place, so mid-reveal it never overlaps the chassis top it sits on — a press
        there must reach the chassis (drag), not a half-revealed toolbar. */
     opacity: 0;
     transform: translateY(-6px);
@@ -44,5 +63,14 @@
     transition:
       opacity 0.12s ease,
       transform 0.12s ease;
+  }
+  /* Revealed while its object is open (hovered/focused, plus the grace period). The revealed bar is a solid
+     hit target: a gap between its controls must not fall through to the chassis beneath (e.g. a rack
+     frame), which would hand the open toolbar to that object. A closed bar takes no hits. */
+  .object-chrome.open .device-chrome,
+  .object-chrome:focus-within .device-chrome {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
   }
 </style>

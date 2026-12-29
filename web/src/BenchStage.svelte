@@ -18,45 +18,31 @@
   // surface so that machinery can measure jack anchors + draw cables in surface-local space.
 
   import { Camera } from "./camera.svelte";
-  import {
-    type CablePass as CablePassData,
-    type ResolvedConnection,
-    resolveConnections,
-    resolveEndpoint,
-    resolveHeldCable,
-  } from "./cable-resolution";
-  import CablePass from "./widgets/CablePass.svelte";
-  import SilhouetteClips from "./widgets/SilhouetteClips.svelte";
+  import { type ResolvedConnection, resolveConnections, resolveEndpoint } from "./cable-resolution";
   import { beginMove, type MoveDraggable } from "./device-drag";
-  import { pickSocketTarget, resolveSocketTargets, type SocketPick } from "./patch-targets";
-  import { beginPointerSession } from "./pointer-session";
-  import { pointerKind, readStageFrame, stageGestures } from "./stage-gestures";
-  import Cable from "./widgets/Cable.svelte";
+  import { readStageFrame, stageGestures } from "./stage-gestures";
   import CableInspector from "./widgets/CableInspector.svelte";
+  import CableLayer from "./widgets/CableLayer.svelte";
   import DeviceChrome from "./widgets/DeviceChrome.svelte";
+  import HeldCable from "./widgets/HeldCable.svelte";
   import type { DeviceDescriptor } from "./catalog";
   import { deviceUi } from "./device-ui";
+  import { faceplateProps } from "./faceplate-props";
   import { isFocusable } from "./focus";
   import type { PatchController } from "./patch-controller.svelte";
   import { effectiveFacing } from "./projection";
-  import { connectionKind, connKey, toggleBenchFacing } from "./scene-ops";
+  import { toggleBenchFacing } from "./scene-ops";
   import type { SceneSession } from "./session.svelte";
+  import { StagePatching } from "./stage-patching.svelte";
   import { footprint, RACK_UNIT_MM } from "./spatial";
+  import { ToolbarReveal } from "./toolbar-reveal.svelte";
   import type { SurfacePoint, WorldApi } from "./world-api";
   import { BENCH_DEVICE } from "./workbench-scene";
   import { benchCableInput, benchVisibleFaces } from "./view-resolver";
-  import { tick, untrack } from "svelte";
-  import { awaitFlip } from "./face-lifecycle";
+  import { FlipController } from "./flip-controller.svelte";
   import { faceGeometry, geometryContent } from "./face-geometry";
   import { geometryKey, type ProjectedSlot } from "./socket-geometry";
   import type { DeviceFacing } from "./scene-store";
-  import {
-    beginFlip,
-    cancelFlip,
-    createPresentationState,
-    finishFlip,
-    unmountPresentation,
-  } from "./presentation-state";
   import {
     faceInstanceId,
     LAYER_Z,
@@ -102,12 +88,6 @@
     onOpen,
   }: Props = $props();
 
-  // A selected cable → the shared inspector (change type / disconnect). Cleared when it's disconnected.
-  let selectedCableKey = $state<string | null>(null);
-  const selectedConn = $derived(
-    session.scene.patch.connections.find((c) => connKey(c) === selectedCableKey) ?? null,
-  );
-
   // The shared pan/zoom camera (same one the scene view uses): the surface is laid out at 1 px/mm, then
   // `transform: translate(pan) scale(zoom)`d. A 1U 19" device is 482.6 × 44.45 mm — at the 3× default
   // that's ~1448 × 133 px, wide and legible. Wheel zooms (cursor-anchored); drag empty space to pan;
@@ -151,35 +131,20 @@
   // model the scene view uses); the DUT shows both faces and never rotates. The parent supplies both the
   // committed-or-preview offset and active drag identity. Bench placement is free — no walls/racks,
   // overlaps allowed.
-  // A supporting device's toolbar can overhang its narrow chassis. Give diagonal pointer travel to an
-  // overhanging button a short grace period instead of hiding the toolbar the instant the chassis ends.
-  // The toolbar lives in the interaction layer, so its own enter/focus cancels the close;
-  // nothing here changes physical stacking.
-  let openChromeId = $state<string | null>(null);
-  let chromeCloseTimer: ReturnType<typeof setTimeout> | undefined;
-  function showChrome(id: string): void {
-    if (chromeCloseTimer !== undefined) clearTimeout(chromeCloseTimer);
-    chromeCloseTimer = undefined;
-    openChromeId = id;
-  }
-  function hideChromeSoon(id: string): void {
-    if (chromeCloseTimer !== undefined) clearTimeout(chromeCloseTimer);
-    chromeCloseTimer = setTimeout(() => {
-      if (openChromeId === id) openChromeId = null;
-      chromeCloseTimer = undefined;
-    }, 300);
-  }
+  const toolbars = new ToolbarReveal();
+
   // --- Presented faces ---------------------------------------------------------------
-  // The bench's flip state, as in the studio (App): the durable facing changes at once, the resolved face
-  // stays settled + non-patchable with its leads hidden until the generation's transition reports back.
   // The DUT's front/back slots never flip; only a supporting device's single slot does.
-  let presentation = $state.raw(createPresentationState());
+  const flips = new FlipController({
+    root: () => surface,
+    presented: () => devices.map((d) => d.id),
+  });
   const benchFaces = $derived.by((): Map<string, ResolvedFace> => {
     const faces = resolveFaces({
       kind: "workbench",
       scene: session.scene,
       catalog: session.catalog,
-      presentation,
+      presentation: flips.presentation,
       dutId: BENCH_DEVICE,
     });
     return new Map(faces.map((face) => [face.id, face]));
@@ -192,32 +157,10 @@
       ),
     );
 
-  async function flipDevice(id: string): Promise<void> {
+  function flipDevice(id: string): void {
     toggleBenchFacing(session.scene, id);
-    const started = beginFlip(presentation, id, effectiveFacing(session.scene, id));
-    presentation = started.state;
-    await tick(); // the flipper now carries the new facing, so its transition has started
-    awaitFlip(
-      surface ?? document,
-      id,
-      started.generation,
-      (generation) => {
-        presentation = finishFlip(presentation, id, generation);
-      },
-      (generation) => {
-        presentation = cancelFlip(presentation, id, generation);
-      },
-    );
+    void flips.start(id, effectiveFacing(session.scene, id));
   }
-
-  // A removed device's in-flight flip is invalidated, so its torn-down DOM can't settle anything.
-  $effect(() => {
-    const present = new Set(devices.map((d) => d.id));
-    const flips = untrack(() => presentation.flips);
-    for (const owner of Object.keys(flips)) {
-      if (!present.has(owner)) presentation = unmountPresentation(presentation, owner);
-    }
-  });
 
   // --- Physical objects & interaction layer ---------------------------------------------
   // Each device group's paint layer is resolver-owned (resolveBenchObjects): the both-faced DUT and a
@@ -349,7 +292,7 @@
       dutId: BENCH_DEVICE,
       objects: [...benchObjects.values()],
       slots: benchSlotMap,
-      presentation,
+      presentation: flips.presentation,
       geometry: patch.geometry,
     }),
   );
@@ -358,33 +301,14 @@
       (r): r is Extract<ResolvedConnection, { kind: "full" }> => r.kind === "full",
     ),
   );
-  // The held lead, re-resolved from its logical source each frame (follows drags and settled flips).
-  const heldCable = $derived(
-    patch.dragCable
-      ? resolveHeldCable(cableInput, {
-          source: patch.dragCable.source,
-          direction: patch.dragCable.source.direction,
-          pointer: patch.dragCable.free,
-        })
-      : null,
-  );
-  // Patchable socket targets — the same rules as the studio. The DUT's two simultaneous
-  // faces are two presented slots, so both contribute targets; a supporting device's hidden side doesn't.
-  const socketTargets = $derived(resolveSocketTargets(cableInput));
-  function benchPick(
-    client: { x: number; y: number },
-    pointerType: "mouse" | "pen" | "touch",
-  ): SocketPick {
-    const frame = worldApi.pickFrame();
-    if (!frame) return { kind: "none", reason: "outside" };
-    return pickSocketTarget(socketTargets, client, {
-      ...frame,
-      silhouettes: cableInput.silhouettes,
-      pointerType,
-    });
-  }
+  // Socket picking, the patch-side gesture owners, the held lead and the selected cable, as in the studio.
+  // The DUT's two simultaneous faces are two presented slots, so both contribute targets; a supporting
+  // device's hidden side doesn't.
   // svelte-ignore state_referenced_locally
-  patch.bindStage({ clientToSurface: (x, y) => worldApi.clientToSurface(x, y), pick: benchPick });
+  const patching = new StagePatching(session, patch, {
+    api: () => worldApi,
+    cableInput: () => cableInput,
+  });
 
   // A device group's move: screen delta ÷ zoom on the y-down bench, free placement (overlaps allowed).
   function moveParams(id: string): MoveDraggable {
@@ -400,34 +324,13 @@
       onCancel: () => onPreviewCancel?.(),
     };
   }
-  // The stage arbiter's owners: socket → patch, cable → select on a release without movement, device
-  // body → move, anything else → pan.
+  // The stage arbiter's owners: a device body moves, anything unclaimed pans.
   const benchGestures = {
-    pick: (e: PointerEvent): SocketPick =>
-      benchPick({ x: e.clientX, y: e.clientY }, pointerKind(e)),
-    socket: (
-      e: PointerEvent,
-      pick: Extract<SocketPick, { kind: "exact" | "near" }>,
-      root: HTMLElement,
-    ): void => patch.begin(e, pick, root),
-    cable: (e: PointerEvent, key: string, root: HTMLElement): void => {
-      beginPointerSession(root, e, {
-        release: (_ev, moved) => {
-          if (!moved) selectedCableKey = key;
-        },
-        cancel: () => {},
-      });
-    },
+    ...patching.gestures,
     device: (e: PointerEvent, id: string, root: HTMLElement): void =>
       beginMove(root, e, moveParams(id)),
     pan: (e: PointerEvent, root: HTMLElement): void => camera.beginPan(e, root),
   };
-  // Why the held cable can't connect where it is (hovering an illegal socket, or the last release on one).
-  const patchReason = $derived(
-    patch.dragCable?.verdict && !patch.dragCable.verdict.ok
-      ? patch.dragCable.verdict.reason
-      : (patch.dragCable?.rejection?.reason ?? null),
-  );
 
   // "Listening here": the monitored output. On a presented face it's a ring at the socket; on a hidden
   // face it's a labelled badge on the device — never a patch target either way.
@@ -454,29 +357,6 @@
       ? `${RACK_UNIT_MM * (desc.formFactor.rackUnits ?? 0)} × ${size.width} mm · ${desc.formFactor.rackUnits}U`
       : `${size.width} × ${size.height} × ${size.depth} mm`;
   });
-
-  // The faceplate props for one device/face — the identical descriptor-driven props App passes, bound to
-  // this device instance + this session's lanes. `flipped` selects front vs back.
-  function faceProps(deviceId: string, d: DeviceDescriptor, flipped: boolean) {
-    return {
-      device: deviceId,
-      typeId: d.typeId,
-      name: d.name,
-      params: d.params,
-      ports: d.ports,
-      readouts: d.readouts,
-      configs: d.configs,
-      matrix: d.matrix,
-      recorder: d.recorder,
-      flipped,
-      valueFor: (id: number) => session.paramValue(deviceId, d, id),
-      readingFor: (id: number) => session.readingFor(deviceId, id),
-      onParam: (p: DeviceDescriptor["params"][number], v: number) =>
-        session.onParamInput(deviceId, p, v),
-      configFor: (k: string) => session.configValue(deviceId, d, k),
-      onConfig: (k: string, v: number) => session.onConfigInput(deviceId, k, v),
-    };
-  }
 </script>
 
 <div class="stage">
@@ -500,45 +380,24 @@
       bind:clientHeight={natH}
       style:transform={camera.transform}
     >
-      <!-- Patch cables, drawn in surface-local coords (the same space the projected socket anchors live in)
-             via the shared cable-view geometry. `pointer-events:none` so jack presses pass through to the
-             faceplates; only each cable's hit-path takes clicks (disabled mid-drag so a release lands on a
-             jack). The cable layer is LAYER_Z.cable; device groups sit in their resolved layer's band around
-             it, so a cable to a front-shown device's hidden rear socket tucks behind its panel. -->
-      {#snippet cablePass(
-        r: Extract<ResolvedConnection, { kind: "full" }>,
-        pass: CablePassData,
-        prefix: string,
-      )}
-        <CablePass {pass} {prefix}>
-          <Cable
-            d={r.path.d}
-            kind={connectionKind(session.descriptorOf, r.connection)}
-            selected={r.key === selectedCableKey}
-          />
-          {#if pass.kind === "main"}
-            <path
-              class="cable-hit"
-              d={r.path.d}
-              role="button"
-              tabindex="-1"
-              aria-label={`select cable ${r.key}`}
-              data-cable={r.key}
-              style:pointer-events={patch.dragCable ? "none" : "stroke"}
-              onkeydown={(e: KeyboardEvent) => {
-                if (e.key === "Enter" || e.key === " ") selectedCableKey = r.key;
-              }}
-            ></path>
-          {/if}
-        </CablePass>
+      {#snippet cableBand(band: "main" | "foreground", prefix: string)}
+        <CableLayer
+          {session}
+          {patch}
+          {patching}
+          cables={drawnCables}
+          silhouettes={cableInput.silhouettes}
+          {band}
+          {prefix}
+          hit={{ width: 8, cap: "round" }}
+        />
       {/snippet}
+      <!-- Patch cables, drawn in surface-local coords (the space the projected socket anchors live in). The
+           SVG takes no pointer hits; only each cable's hit path does. Device groups sit in their resolved
+           layer's band around LAYER_Z.cable, so a cable to a front-shown device's hidden rear socket tucks
+           behind its panel. -->
       <svg class="cables" width={natW} height={natH} viewBox="0 0 {natW} {natH}">
-        <SilhouetteClips prefix="bench-main" silhouettes={cableInput.silhouettes} />
-        {#each drawnCables as r (r.key)}
-          {#each r.passes.filter((p) => p.kind === "main") as pass, i (i)}
-            {@render cablePass(r, pass, "bench-main")}
-          {/each}
-        {/each}
+        {@render cableBand("main", "bench-main")}
 
         {#if listening.kind === "socket"}
           <!-- "Listening here": the monitored output tap (what the capture hears). -->
@@ -560,33 +419,13 @@
         viewBox="0 0 {natW} {natH}"
         style:z-index={LAYER_Z["cable-foreground"]}
       >
-        <SilhouetteClips prefix="bench-fg" silhouettes={cableInput.silhouettes} />
-        {#each drawnCables as r (r.key)}
-          {#each r.passes.filter((p) => p.kind === "foreground") as pass, i (i)}
-            {@render cablePass(r, pass, "bench-fg")}
-          {/each}
-        {/each}
-        <!-- The held lead, in hand: above the panels, masked only by a hidden-face source. -->
-        {#if heldCable?.kind === "lead" && patch.dragCable}
-          {#each heldCable.passes as pass, i (i)}
-            <CablePass {pass} prefix="bench-fg">
-              <Cable
-                drag
-                d={heldCable.path.d}
-                legal={patch.dragCable.over && patch.dragCable.legal}
-                illegal={patch.dragCable.over && !patch.dragCable.legal}
-              />
-            </CablePass>
-          {/each}
-        {/if}
-        {#if patch.dragCable && patchReason}
-          <text
-            class="patch-reason-label"
-            data-patch-reason
-            x={patch.dragCable.free.x + 6}
-            y={patch.dragCable.free.y - 6}>{patchReason}</text
-          >
-        {/if}
+        {@render cableBand("foreground", "bench-fg")}
+        <HeldCable
+          {patch}
+          {patching}
+          prefix="bench-fg"
+          label={{ fontSize: 5, outline: 1, offset: 6 }}
+        />
         {#if listenBadge}
           <g class="listen-badge" data-listen-badge={listenBadge.id}>
             <rect x={listenBadge.x - 92} y={listenBadge.y - 18} width="92" height="14" rx="3" />
@@ -625,10 +464,10 @@
             style:transform="translate({offsetFor(bd.id).x}px, {offsetFor(bd.id).y}px)"
             style:z-index={layerZ(bd.id)}
             use:benchHome={bd.id}
-            onpointerenter={() => showChrome(bd.id)}
-            onpointerleave={() => hideChromeSoon(bd.id)}
-            onfocusin={() => showChrome(bd.id)}
-            onfocusout={() => hideChromeSoon(bd.id)}
+            onpointerenter={() => toolbars.show(bd.id)}
+            onpointerleave={() => toolbars.hideSoon(bd.id)}
+            onfocusin={() => toolbars.show(bd.id)}
+            onfocusout={() => toolbars.hideSoon(bd.id)}
           >
             {#if isDut}<span class="dev-name muted">{bd.desc.name}</span>{/if}
             <!-- Keyed by index (stable per device) so a supporting device's single face-card persists
@@ -684,7 +523,10 @@
                       data-interaction={benchFace(bd.id, isDut, face.flipped)?.interaction}
                       data-flip-owner={transitionOwner(session.scene, bd.id)}
                     >
-                      <Faceplate {...faceProps(bd.id, bd.desc, face.flipped)} />
+                      <Faceplate
+                        {...faceplateProps(session, bd.id, bd.desc)}
+                        flipped={face.flipped}
+                      />
                     </div>
                   </div>
                 </div>
@@ -712,67 +554,56 @@
             ></div>
           {/if}
           {#if frame && (isFocusable(bd.desc) || !isDut)}
-            <div
-              class="object-chrome"
-              data-chrome-for={bd.id}
-              role="toolbar"
-              tabindex="-1"
-              aria-label="{bd.desc.name} controls"
-              class:open={openChromeId === bd.id}
-              style:left="{frame.x}px"
-              style:top="{frame.y}px"
-              style:width="{frame.width}px"
-              onpointerenter={() => showChrome(bd.id)}
-              onpointerleave={() => hideChromeSoon(bd.id)}
-              onfocusin={() => showChrome(bd.id)}
-              onfocusout={() => hideChromeSoon(bd.id)}
+            <DeviceChrome
+              id={bd.id}
+              name={bd.desc.name}
+              reveal={toolbars}
+              anchor="left: {frame.x}px; top: {frame.y}px; width: {frame.width}px;"
             >
-              <DeviceChrome>
-                {#if onOpen && isFocusable(bd.desc)}
+              {#if onOpen && isFocusable(bd.desc)}
+                <button
+                  type="button"
+                  class="flip-btn open-btn"
+                  aria-label="open {bd.desc.name}"
+                  onclick={() => onOpen?.(bd.id)}
+                >
+                  ⛶ open
+                </button>
+              {/if}
+              {#if !isDut}
+                <button
+                  type="button"
+                  class="flip-btn"
+                  aria-label="rotate {bd.desc.name}"
+                  onclick={() => flipDevice(bd.id)}
+                >
+                  ⟲ {facing === "back" ? "front" : "back"}
+                </button>
+                {#if onRemove}
                   <button
                     type="button"
-                    class="flip-btn open-btn"
-                    aria-label="open {bd.desc.name}"
-                    onclick={() => onOpen?.(bd.id)}
+                    class="flip-btn remove-btn"
+                    aria-label="remove {bd.desc.name}"
+                    onclick={() => onRemove?.(bd.id)}
                   >
-                    ⛶ open
+                    ✕ remove
                   </button>
                 {/if}
-                {#if !isDut}
-                  <button
-                    type="button"
-                    class="flip-btn"
-                    aria-label="rotate {bd.desc.name}"
-                    onclick={() => flipDevice(bd.id)}
-                  >
-                    ⟲ {facing === "back" ? "front" : "back"}
-                  </button>
-                  {#if onRemove}
-                    <button
-                      type="button"
-                      class="flip-btn remove-btn"
-                      aria-label="remove {bd.desc.name}"
-                      onclick={() => onRemove?.(bd.id)}
-                    >
-                      ✕ remove
-                    </button>
-                  {/if}
-                {/if}
-              </DeviceChrome>
-            </div>
+              {/if}
+            </DeviceChrome>
           {/if}
         {/each}
       </div>
     </div>
   </div>
 
-  {#if selectedConn}
+  {#if patching.selectedConnection}
     <!-- The shared cable inspector (same as the scene view): change the selected lead's type / disconnect. -->
     <CableInspector
       {session}
       {patch}
-      conn={selectedConn}
-      onClose={() => (selectedCableKey = null)}
+      conn={patching.selectedConnection}
+      onClose={() => (patching.selectedCable = null)}
     />
   {/if}
 </div>
@@ -840,27 +671,7 @@
     pointer-events: none;
     z-index: 2; /* LAYER_Z.cable: device groups sit in their resolved layer band around this */
   }
-  /* Wide invisible click target over the thin cable (the visual lead is the shared <Cable>). `tabindex=-1`
-     keeps it out of the tab order, so suppressing the click-focus outline (a huge rectangle around the
-     cable's bounding box) costs no keyboard accessibility. */
-  .cable-hit {
-    fill: none;
-    stroke: transparent;
-    stroke-width: 8px;
-    stroke-linecap: round;
-    cursor: pointer;
-    outline: none;
-  }
   /* "Listening here" marker at the monitored output tap. */
-  .patch-reason-label {
-    fill: #f2b8b5;
-    font-size: 5px;
-    font-weight: 600;
-    paint-order: stroke;
-    stroke: #1b1d20;
-    stroke-width: 1px;
-    pointer-events: none;
-  }
   .tap-marker {
     fill: none;
     stroke: var(--ae-signal-mic-lit, #6cf);
@@ -923,11 +734,6 @@
     outline: 2px dashed rgba(255, 255, 255, 0.35);
     outline-offset: 1px;
   }
-  /* A zero-height anchor on the group's top edge; DeviceChrome positions itself above it. */
-  .object-chrome {
-    position: absolute;
-    height: 0;
-  }
   .dev-name {
     letter-spacing: var(--ae-legend-spacing, 0.05em);
     text-transform: uppercase;
@@ -962,16 +768,6 @@
   .face-label {
     letter-spacing: var(--ae-legend-spacing, 0.05em);
     text-transform: uppercase;
-  }
-  /* Reveal the shared header (DeviceChrome) while its device is open (hovered/focused, plus the grace
-     period). The revealed bar is a solid hit target: a gap between its controls must not fall through to
-     the chassis beneath (e.g. a rack frame), which would hand the open toolbar to that object. A closed
-     bar takes no hits. */
-  .object-chrome.open :global(.device-chrome),
-  .object-chrome:focus-within :global(.device-chrome) {
-    opacity: 1;
-    transform: none;
-    pointer-events: auto;
   }
   /* Rotate a supporting device front↔back — a chip in the hover header. */
   .flip-btn {

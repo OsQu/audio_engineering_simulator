@@ -72,6 +72,14 @@ export class PatchController implements GeometryRegistrar {
     });
   }
 
+  /** Why the held cable can't connect where it is: it hovers an illegal socket, or its last release was on
+   *  one. The refusal stays visible so another destination can be chosen. */
+  get refusal(): string | null {
+    const held = this.dragCable;
+    if (held?.verdict && !held.verdict.ok) return held.verdict.reason;
+    return held?.rejection?.reason ?? null;
+  }
+
   // GeometryRegistrar — the face slots' `faceGeometry` action drives these.
   request(slot: GeometrySlot, revision: string): number | null {
     const req = requestGeometry(this.geometry, slot, revision);
