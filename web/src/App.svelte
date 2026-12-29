@@ -7,6 +7,7 @@
   import type { DeviceDescriptor, PortKind } from "./catalog";
   import { descriptorFor, isPlayable } from "./catalog";
   import { deviceUi, focusUi } from "./device-ui";
+  import { faceplateProps } from "./faceplate-props";
   import { hasFocusSurface, isFocusable } from "./focus";
   import { skinFor } from "./skin";
   import { fmtReading } from "./widgets/format";
@@ -1020,19 +1021,8 @@
                 data-flip-owner={transitionOwner(scene, device.id)}
               >
                 <Faceplate
-                  device={device.id}
-                  typeId={device.typeId}
-                  name={desc.name}
-                  params={desc.params}
-                  ports={desc.ports}
-                  readouts={desc.readouts}
-                  configs={desc.configs}
+                  {...faceplateProps(session, device.id, desc)}
                   flipped={effectiveFacing(scene, device.id) === "back"}
-                  valueFor={(id) => session.paramValue(device.id, desc, id)}
-                  readingFor={(id) => session.readingFor(device.id, id)}
-                  onParam={(p, v) => session.onParamInput(device.id, p, v)}
-                  configFor={(k) => session.configValue(device.id, desc, k)}
-                  onConfig={(k, v) => session.onConfigInput(device.id, k, v)}
                 />
               </div>
             {/if}
@@ -1068,18 +1058,7 @@
         {@const Surface = focusUi(device.typeId)}
         {#snippet focusFace()}
           <Surface
-            device={device.id}
-            typeId={device.typeId}
-            name={desc.name}
-            params={desc.params}
-            ports={desc.ports}
-            readouts={desc.readouts}
-            configs={desc.configs}
-            valueFor={(id) => session.paramValue(device.id, desc, id)}
-            readingFor={(id) => session.readingFor(device.id, id)}
-            onParam={(p, v) => session.onParamInput(device.id, p, v)}
-            configFor={(k) => session.configValue(device.id, desc, k)}
-            onConfig={(k, v) => session.onConfigInput(device.id, k, v)}
+            {...faceplateProps(session, device.id, desc)}
             heldNotes={session.heldNotes}
             notesDriven={sceneOps.eventsInputDriven(scene, desc, device.id)}
             onNote={(on, note) => session.playNote(device.id, on, note)}

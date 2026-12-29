@@ -36,6 +36,7 @@
   import DeviceChrome from "./widgets/DeviceChrome.svelte";
   import type { DeviceDescriptor } from "./catalog";
   import { deviceUi } from "./device-ui";
+  import { faceplateProps } from "./faceplate-props";
   import { isFocusable } from "./focus";
   import type { PatchController } from "./patch-controller.svelte";
   import { effectiveFacing } from "./projection";
@@ -454,27 +455,6 @@
       ? `${RACK_UNIT_MM * (desc.formFactor.rackUnits ?? 0)} × ${size.width} mm · ${desc.formFactor.rackUnits}U`
       : `${size.width} × ${size.height} × ${size.depth} mm`;
   });
-
-  // The faceplate props for one device/face — the identical descriptor-driven props App passes, bound to
-  // this device instance + this session's lanes. `flipped` selects front vs back.
-  function faceProps(deviceId: string, d: DeviceDescriptor, flipped: boolean) {
-    return {
-      device: deviceId,
-      typeId: d.typeId,
-      name: d.name,
-      params: d.params,
-      ports: d.ports,
-      readouts: d.readouts,
-      configs: d.configs,
-      flipped,
-      valueFor: (id: number) => session.paramValue(deviceId, d, id),
-      readingFor: (id: number) => session.readingFor(deviceId, id),
-      onParam: (p: DeviceDescriptor["params"][number], v: number) =>
-        session.onParamInput(deviceId, p, v),
-      configFor: (k: string) => session.configValue(deviceId, d, k),
-      onConfig: (k: string, v: number) => session.onConfigInput(deviceId, k, v),
-    };
-  }
 </script>
 
 <div class="stage">
@@ -682,7 +662,10 @@
                       data-interaction={benchFace(bd.id, isDut, face.flipped)?.interaction}
                       data-flip-owner={transitionOwner(session.scene, bd.id)}
                     >
-                      <Faceplate {...faceProps(bd.id, bd.desc, face.flipped)} />
+                      <Faceplate
+                        {...faceplateProps(session, bd.id, bd.desc)}
+                        flipped={face.flipped}
+                      />
                     </div>
                   </div>
                 </div>

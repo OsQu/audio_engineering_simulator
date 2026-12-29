@@ -8,6 +8,7 @@
   // Audio resumes on the first interaction; the user patches source→DUT→monitor by hand.
   import { faceInstanceId } from "./view-resolution";
   import { focusUi } from "./device-ui";
+  import { faceplateProps } from "./faceplate-props";
   import { hasFocusSurface, isFocusable } from "./focus";
   import { wireKeyboardInput } from "./keyboard-input.svelte";
   import { PatchController } from "./patch-controller.svelte";
@@ -458,18 +459,7 @@
           </header>
           {#snippet focusFace()}
             <Surface
-              device={f.device.id}
-              typeId={f.device.typeId}
-              name={f.desc.name}
-              params={f.desc.params}
-              ports={f.desc.ports}
-              readouts={f.desc.readouts}
-              configs={f.desc.configs}
-              valueFor={(id) => session.paramValue(f.device.id, f.desc, id)}
-              readingFor={(id) => session.readingFor(f.device.id, id)}
-              onParam={(p, v) => session.onParamInput(f.device.id, p, v)}
-              configFor={(k) => session.configValue(f.device.id, f.desc, k)}
-              onConfig={(k, v) => session.onConfigInput(f.device.id, k, v)}
+              {...faceplateProps(session, f.device.id, f.desc)}
               heldNotes={session.heldNotes}
               notesDriven={eventsInputDriven(session.scene, f.desc, f.device.id)}
               onNote={(on, note) => session.playNote(f.device.id, on, note)}
