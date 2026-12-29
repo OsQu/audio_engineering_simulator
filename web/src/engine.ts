@@ -90,9 +90,18 @@ export type DeviceDescriptorMessage = {
 
 export type PatchAcceptedMessage = { type: "patchAccepted"; requestId: number };
 export type PatchRejectedMessage = { type: "patchRejected"; requestId: number; message: string };
+/** What the page shows about a scene that only the engine can compute. Static per scene. */
+export type SceneDerived = {
+  deviceDescriptors: Record<string, DeviceDescriptor>;
+  /** Per connection: loading loss in dB, or `null` for a digital/event connection. */
+  losses: (number | null)[];
+  signalPathLatencyMs: number;
+};
 export type TopologyAcceptedMessage = {
   type: "topologyAccepted";
   transaction: TopologyRequestMetadata;
+  /** The accepted scene's values, sent before it installs (a suspended context never installs). */
+  derived: SceneDerived;
 };
 export type TopologyInstalledMessage = {
   type: "topologyInstalled";
@@ -187,7 +196,7 @@ export interface EngineHandlers {
   onPatchAccepted?: (requestId: number) => void;
   onPatchRejected?: (requestId: number, message: string) => void;
   /** The compiler queued a versioned structural request; installation follows at a render boundary. */
-  onTopologyAccepted?: (transaction: TopologyRequestMetadata) => void;
+  onTopologyAccepted?: (transaction: TopologyRequestMetadata, derived: SceneDerived) => void;
   onTopologyRejected?: (transaction: TopologyRequestMetadata, message: string) => void;
   /** The queued structural request installed; engine-derived data has been refreshed. */
   onTopologyInstalled?: (transaction: TopologyRequestMetadata) => void;
@@ -330,7 +339,8 @@ export async function startEngine(
       const m = d as PatchRejectedMessage;
       handlers.onPatchRejected?.(m.requestId, m.message);
     } else if (d?.type === "topologyAccepted") {
-      handlers.onTopologyAccepted?.((d as TopologyAcceptedMessage).transaction);
+      const m = d as TopologyAcceptedMessage;
+      handlers.onTopologyAccepted?.(m.transaction, m.derived);
     } else if (d?.type === "topologyRejected") {
       const m = d as TopologyRejectedMessage;
       handlers.onTopologyRejected?.(m.transaction, m.message);

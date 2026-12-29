@@ -27,7 +27,7 @@ const RECORD_DRAIN_EVERY = 4;
 
 // Kept in lockstep with src/topology-protocol.ts. This file is concatenated into a standalone
 // worklet bundle, so it cannot import the UI module at runtime.
-const TOPOLOGY_PROTOCOL_VERSION = 1;
+const TOPOLOGY_PROTOCOL_VERSION = 2;
 const TOPOLOGY_BUILD_VERSION = "topology-transactions-v1";
 
 class SceneProcessor extends AudioWorkletProcessor {
@@ -162,14 +162,21 @@ class SceneProcessor extends AudioWorkletProcessor {
               // The new scene's connection losses go live at the next render_quantum swap; flag a
               // post-swap re-send so the page's static readouts (cable inspector / levels panel) refresh.
               this.lossesDirty = true;
-              // These engine-derived values become valid only after the next render-quantum install.
               // The queued scene's per-instance descriptors (by device id), described once at build.
-              this.pendingPatchInstall = {
-                transaction,
-                deviceDescriptors: this.engine.pending_device_descriptors(),
-              };
+              const deviceDescriptors = this.engine.pending_device_descriptors();
+              this.pendingPatchInstall = { transaction, deviceDescriptors };
               if (transaction) {
-                this.port.postMessage({ type: "topologyAccepted", transaction });
+                // The page adopts the scene on acceptance, so what it derives from the engine ships
+                // here too: the install waits for a render quantum, and a suspended context has none.
+                this.port.postMessage({
+                  type: "topologyAccepted",
+                  transaction,
+                  derived: {
+                    deviceDescriptors,
+                    losses: this.engine.pending_connection_losses(),
+                    signalPathLatencyMs: this.engine.pending_signal_path_latency_ms(),
+                  },
+                });
               } else if (Number.isInteger(d.requestId)) {
                 this.port.postMessage({ type: "patchAccepted", requestId: d.requestId });
               }

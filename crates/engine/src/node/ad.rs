@@ -46,9 +46,6 @@ pub struct AdConverter {
     decimator: Option<Decimator>,
     /// The seeded dither stream, installed at [`seed`](Node::seed). `None` ⇒ undithered.
     dither: Option<Rng>,
-    /// Decimation factor `M = analog / digital`, set at [`prepare`](Node::prepare); the power gate
-    /// (a smoothed, analog-rate param) is sampled at `i·M` for the `i`-th digital output sample.
-    m: usize,
     /// The declared control params: [`POWERED`](Self::POWERED).
     param_decls: [ParamDecl; 1],
     inputs: [InputPort; 1],
@@ -87,7 +84,6 @@ impl AdConverter {
             delta: bits.step(1.0),
             decimator: None,
             dither: None,
-            m: 1,
             param_decls: [ParamDecl {
                 id: Self::POWERED,
                 default: 1.0,
@@ -131,7 +127,6 @@ impl Node for AdConverter {
         // Decimation factor M = analog rate / digital rate. The integer-divide and block-length
         // constraints were already validated when `compile` sized this AD's output lane.
         let m = (rate.as_hz() / self.rate.as_hz()).round().max(1.0) as usize;
-        self.m = m;
         self.decimator = Some(Decimator::lowpass(
             self.aa_taps,
             m,
@@ -151,6 +146,7 @@ impl Node for AdConverter {
 
     fn process(&mut self, params: &Params, inputs: &[Lane], outputs: &mut [Lane]) {
         let src = inputs[0].voltage().as_slice();
+        let gate = params.for_samples(outputs[0].sample());
         let out = outputs[0].sample_mut().as_mut_slice();
 
         // 1. Anti-alias decimate the analog volts straight into the output slots (still volts).
@@ -160,12 +156,9 @@ impl Node for AdConverter {
 
         // 2. + 3. Normalize by the reference, clamp at full scale, dither, and quantize — in place.
         //     Then 4. gate by `powered` (last, like `GainStage`, so an off converter is exact digital
-        //     silence — dither included). The gate is a smoothed **analog-rate** param, so the `i`-th
-        //     digital output sample reads it at analog offset `i·M`: uniform sampling that spans the
-        //     block and lines up with the once-per-block smoother advance (reading `value_at(i)` on
-        //     the short digital buffer would sample only the block's first `M`-th and click on the
-        //     boundary). The 5 ms glide is far slower than the AA filter span, so this is exact.
-        let (inv_ref, delta, m) = (self.inv_ref, self.delta, self.m);
+        //     silence — dither included). The gate is read on the output lane's clock, so its
+        //     glide spans the block and a toggle doesn't click.
+        let (inv_ref, delta) = (self.inv_ref, self.delta);
         match &mut self.dither {
             Some(rng) => {
                 for (i, s) in out.iter_mut().enumerate() {
@@ -175,7 +168,7 @@ impl Node for AdConverter {
                         - 0.5)
                         * delta;
                     let q = (((norm + d) / delta).round() * delta).clamp(-1.0, 1.0);
-                    let powered = f64::from(params.value_at_or(Self::POWERED, i * m, 1.0));
+                    let powered = f64::from(gate.value_at_or(Self::POWERED, i, 1.0));
                     *s = (q * powered) as f32;
                 }
             }
@@ -183,7 +176,7 @@ impl Node for AdConverter {
                 for (i, s) in out.iter_mut().enumerate() {
                     let norm = (f64::from(*s) * inv_ref).clamp(-1.0, 1.0);
                     let q = ((norm / delta).round() * delta).clamp(-1.0, 1.0);
-                    let powered = f64::from(params.value_at_or(Self::POWERED, i * m, 1.0));
+                    let powered = f64::from(gate.value_at_or(Self::POWERED, i, 1.0));
                     *s = (q * powered) as f32;
                 }
             }
@@ -292,7 +285,7 @@ mod tests {
         ))];
         // POWERED (id 0) settled at 0: current == target == 0 ⇒ value_at(i) == 0.
         let smoothers = [Smoother::new(0.0, 0.0, 1.0, 1.0)];
-        let params = Params::new(&smoothers);
+        let params = Params::new(&smoothers, 7_680);
         ad.process(&params, &inp, &mut out);
         assert!(
             out[0].sample().as_slice().iter().all(|&s| s == 0.0),
