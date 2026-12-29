@@ -29,17 +29,17 @@
     <div class="notice {notice.kind}" data-edit-notice={notice.kind}>
       <span>
         {notice.text}
-        {#if heldAfterFailure && notice.kind !== "applying"}
-          <span class="held"
-            >The cable is still held — click a jack to connect it, or Esc to drop it.</span
-          >
-        {/if}
       </span>
       {#each notice.actions as action (action)}
         <button type="button" onclick={ACTIONS[action].run}>{ACTIONS[action].label}</button>
       {/each}
     </div>
   {/each}
+  {#if heldAfterFailure}
+    <div class="notice held">
+      The cable is still held — click a jack to connect it, or Esc to drop it.
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -84,9 +84,9 @@
       opacity: 0;
     }
   }
-  .held {
-    display: block;
+  .notice.held {
     color: var(--ae-text-secondary);
+    border-color: var(--ae-line-panel);
   }
   button {
     pointer-events: auto;

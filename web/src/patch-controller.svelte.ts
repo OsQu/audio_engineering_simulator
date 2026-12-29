@@ -9,6 +9,7 @@
 // whose engine it hot-swaps after each committing edit. Each face slot registers its own geometry through
 // the `GeometryRegistrar` methods.
 
+import { untrack } from "svelte";
 import type { CableType } from "./catalog";
 import type { ConnectVerdict } from "./connections";
 import type { GeometryRegistrar } from "./face-geometry";
@@ -37,6 +38,9 @@ export interface PatchStage {
   pick: (client: { x: number; y: number }, pointerType: PointerKind) => SocketPick;
 }
 
+const CONNECT = "connect cable";
+
+/** Construct it while a view root initialises: it holds an effect for that component's lifetime. */
 export class PatchController implements GeometryRegistrar {
   #session: SceneSession;
 
@@ -59,6 +63,13 @@ export class PatchController implements GeometryRegistrar {
 
   constructor(session: SceneSession) {
     this.#session = session;
+    // An accepted edit can remove the device a held cable starts from, and the cable goes with it.
+    $effect(() => {
+      const source = this.dragCable?.source;
+      if (!source) return;
+      const key = patching.jackKeyOf(source);
+      if (!patching.endpointFromJackKey(session.descriptorOf, key)) untrack(() => this.cancel());
+    });
   }
 
   // GeometryRegistrar — the face slots' `faceGeometry` action drives these.
@@ -171,15 +182,17 @@ export class PatchController implements GeometryRegistrar {
       this.failedPickHeld = true;
     };
     const submitted = this.#session.proposeTopology(
-      "connect cable",
+      CONNECT,
       (scene) => {
         sceneOps.commitCable(scene, this.#session.descriptorOf, this.#session.cables, v);
         sceneOps.enumerateComputerUsb(scene, this.#session.descriptorOf, v.connection);
       },
       (result) => {
-        if (result.kind === "rejected") holdAgain(result.message);
-        // A retry can connect the cable while it is held again.
-        else if (this.#pick === pick) this.#setHeld(null);
+        if (result.kind === "rejected") return holdAgain(result.message);
+        if (this.#pick !== pick) return;
+        // A retry can connect the cable while it is held again, or after another attempt was refused.
+        this.#setHeld(null);
+        if (this.#session.editFailure?.label === CONNECT) this.#session.dismissFailure();
       },
     );
     if (!submitted) holdAgain(this.#session.editFailure?.reason ?? "the engine is busy");

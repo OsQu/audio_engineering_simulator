@@ -106,8 +106,10 @@ unacknowledged `loadPatch` left in production code.
 A `false` return means the edit was not submitted: it is recorded as `session.editFailure` and the caller
 keeps what the user was doing. `settled` travels with the proposal through retry and recovery and reports the
 engine's verdict. `PatchController` uses both to put a refused or rejected cable back in the user's hand with
-the reason (unless a newer pick has started), and the workbench marks a device as benched only once its load
-was submitted, waiting while the channel is busy.
+the reason (unless a newer pick has started); a held cable is dropped once its source device is gone. The
+workbench submits the requested device's load by itself once, waiting while the channel is busy, and counts it
+as loaded only on acceptance. Until then a "Load <device>" action stays on screen beside the bench that is
+still live, whatever happens to the rejection notice.
 
 `widgets/EditNotice.svelte` (wording and actions in the pure `edit-notice.ts`) shows the same feedback in the
 studio and the workbench, outside any menu: **Retry** / **Dismiss** on rejection, **Recover** on an unknown

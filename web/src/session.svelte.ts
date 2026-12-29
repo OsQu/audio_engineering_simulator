@@ -310,8 +310,12 @@ export class SceneSession {
     return this.proposeTopology("patch change", (scene) => Object.assign(scene, candidate));
   }
 
-  replaceTopology(label: string, candidate: Scene): boolean {
-    return this.proposeTopology(label, (scene) => Object.assign(scene, candidate));
+  replaceTopology(
+    label: string,
+    candidate: Scene,
+    settled?: (result: EditResult) => void,
+  ): boolean {
+    return this.proposeTopology(label, (scene) => Object.assign(scene, candidate), settled);
   }
 
   /** Temporary producer bridge: even legacy callers now use the acknowledged transaction channel. */
@@ -379,6 +383,7 @@ export class SceneSession {
     const result = recover(this.topology, Date.now());
     this.topology = result.state;
     if (!result.request || !this.send) return;
+    this.editFailure = null; // what was refused while the engine was silent can be tried again
     // Rebuild from the latest accepted scene (therefore retaining runtime/UI edits), then replay the
     // retained scoped proposal into that detached candidate.
     const candidate = structuredClone($state.snapshot(this.scene));
