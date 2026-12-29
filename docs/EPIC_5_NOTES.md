@@ -442,10 +442,13 @@ _Design notes (settled at planning):_
 - **Unbalanced-into-balanced is an edge rule, not an adapter node.** A 1-conductor output into a
   2-conductor analog input becomes legal in `compile`: the hot lane gets the normal divider transform,
   the cold lane is **grounded (0 V)** — literally what a TS plug in a combo jack does (sleeve shorts
-  the cold pin). The differential divider formula is unchanged (`Zin/(Zout+Rc+Zin)`), so existing
-  unbalanced sources keep their exact gain. _Rejected: a build-inserted adapter node_ — electrically
-  wrong: its own Z faces split one loading divider into two near-unity ones, silently deleting the
-  loading loss.
+  the cold pin). Pickup/hum couples onto the **hot lane only**: the cold pin sits at ground, so there
+  is no matching copy to subtract and a balanced input does _not_ rescue an unbalanced lead. _Not
+  modeled:_ a **pseudo-balanced** lead (two-core cable, cold wire grounded at the _source_ end), whose
+  cold wire picks up the same interference and lets the input reject much of it. The differential
+  divider formula is unchanged (`Zin/(Zout+Rc+Zin)`), so existing unbalanced sources keep their exact
+  gain. _Rejected: a build-inserted adapter node_ — electrically wrong: its own Z faces split one
+  loading divider into two near-unity ones, silently deleting the loading loss.
 - **`MicPreamp` grows a balanced front-end: difference-first, then the existing chain.** Input becomes
   `InputZ::balanced(...)` (2 conductors); `process` computes `s = V+ − V−` (exact pedestal/hum
   cancellation at ideal CMRR), then PAD → gain → rail → AIR → power as today (2-in/1-out node shape:
@@ -469,8 +472,8 @@ _Design notes (settled at planning):_
 
 - **Task 5.8.1 — Unbal→bal edge rule (`engine::compile`).** Make a 1-conductor analog output into a
   2-conductor analog input legal: hot lane = the normal baked divider transform, cold lane = 0 V
-  (TS-in-combo physics). Conductor inference, pool sizing, and interference coupling (pickup/hum still
-  lands on both conductors) updated. _Done:_ oracle — the divider gain equals the 1→1 case exactly
+  (TS-in-combo physics). Conductor inference, pool sizing, and interference coupling (pickup/hum lands
+  on the hot conductor only) updated. _Done:_ oracle — the divider gain equals the 1→1 case exactly
   (hand calc in comment); a driven balanced receiver recovers the full signal (`s − 0 = s`); existing
   1→1 and 2→2 paths byte-identical; engine gate green.
 - **Task 5.8.2 — `MicPreamp` balanced front-end.** Input face → `InputZ::balanced`; `process` takes
@@ -519,8 +522,9 @@ structural; the notable in-task design choices, for future reference:
 
 - **5.8.1 (grounding edge):** the cold leg is an ordinary `EdgeTransform` with `gain = 0` (no new
   `EdgeKind` variant, no second hot-path arm), its source index clamped to the hot lane so nothing
-  can index out of bounds; step-7b interference already cloned onto every conductor, so
-  common-mode pickup/hum on the grounding edge came free. Matched edges bake byte-identically.
+  can index out of bounds. Matched edges bake byte-identically. _Corrected later:_ as delivered,
+  step 7b cloned interference onto the grounded cold leg too, so hum on an unbalanced lead cancelled
+  perfectly at a balanced input. It now couples only onto conductors the source drives.
 - **5.8.2 (balanced front-end):** `MicPreamp::new` kept its `z_in: InputZ` signature with a
   construction-time balanced assert (the rail-check precedent) rather than switching to bare
   `Ohms` — honest about the declared face, no call-site ripple.

@@ -5,7 +5,7 @@ use engine::{Pascals, SoundSource};
 /// A generic acoustic sound source ("vox") — the catalog face of `engine::SoundSource`. A sine at a
 /// chosen loudness radiating into the air: patch its acoustic output into a mic's capsule (over the
 /// ideal-air acoustic edge) to mic it. Deliberately simple: recognizable, not realistic —
-/// a stand-in for whatever makes the sound. The engine param is a linear peak pressure in pascals
+/// a stand-in for whatever makes the sound. The engine param is a linear RMS pressure in pascals
 /// (like a gain is linear volts); the web shows it as a dB-SPL loudness knob.
 pub(super) const VOX: CatalogEntry = CatalogEntry {
     type_id: "vox",
@@ -17,14 +17,14 @@ pub(super) const VOX: CatalogEntry = CatalogEntry {
         height_mm: 200.0,
         depth_mm: 200.0,
     },
-    // ~1 Pa peak (≈94 dB SPL) default at 220 Hz — a plausible sung fundamental.
+    // 1 Pa RMS (≈94 dB SPL) default at 220 Hz — a plausible sung fundamental.
     nodes: &[NodeSpec::Plain(|_cfg| {
         Box::new(SoundSource::new(Pascals::new(1.0)))
     })],
     internal: &[],
     params: &[
         ParamUi {
-            // The engine param is a linear peak pressure in pascals; the web shows it as dB SPL (the
+            // The engine param is a linear RMS pressure in pascals; the web shows it as dB SPL (the
             // engineer's loudness unit) via the `"dB SPL"` unit — display only, the stored value stays
             // linear Pa. The log taper's dB-below-max travel is reused as-is.
             label: "Loudness",

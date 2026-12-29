@@ -5,7 +5,7 @@ const SPL_REF_PA = 20e-6;
 
 /** Format a param value for a widget's readout. Display is keyed on the **unit**, not the taper (taper
  *  governs knob *travel*, unit governs *display*): a switch reads on/off; a `"dB"` unit is a linear
- *  voltage-gain shown as `20·log₁₀` dB; a `"dB SPL"` unit is a linear pressure in Pascals shown as
+ *  voltage-gain shown as `20·log₁₀` dB; a `"dB SPL"` unit is a linear RMS pressure in Pascals shown as
  *  `20·log₁₀(p / 20µPa)` dB SPL (so the vox loudness knob reads in the engineer's unit); everything else
  *  is the raw number + unit (so a log-taper Hz knob reads Hz, not dB). */
 export function formatParam(p: ParamDescriptor, value: number): string {

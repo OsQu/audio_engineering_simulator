@@ -79,13 +79,29 @@ impl Smoother {
     }
 
     /// Aim at a new target (clamped to `[min, max]`), recomputing the glide from where the value
-    /// is now — so a fresh target mid-glide simply re-aims (latest-wins). Off the hot path.
+    /// is now — so a fresh target mid-glide simply re-aims (latest-wins). A non-finite value is
+    /// ignored: a NaN would survive the clamp and stick in `current` for good. Off the hot path.
     pub(crate) fn set_target(&mut self, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         let value = value.clamp(self.min, self.max);
         if value != self.target {
             self.target = value;
             self.step = (f64::from(value) - self.current) / self.smooth_samples;
         }
+    }
+
+    /// Sit at `value` (clamped to `[min, max]`) at once, with no glide — for a value the param should
+    /// *start* from rather than move to. A non-finite value is ignored. Off the hot path.
+    pub(crate) fn reset(&mut self, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        let value = value.clamp(self.min, self.max);
+        self.target = value;
+        self.current = f64::from(value);
+        self.step = 0.0;
     }
 
     /// The ramped value at sample offset `i` within the current block — `current + step·i`, never
@@ -238,10 +254,13 @@ impl ParamQueue {
         }
     }
 
-    /// Set `target` (the value it'll glide to) for parameter `handle`, latest-wins. Returns `true`
-    /// if recorded; `false` only if this is a new handle and the queue is full (update dropped).
+    /// Set `target` (the value it'll glide to) for parameter `handle`, latest-wins. Returns `false`
+    /// only if a change was dropped: a new handle while the queue is full. A non-finite target is not
+    /// a change; it is ignored, and any earlier pending value for the handle stays.
     pub fn set(&mut self, handle: ParamHandle, target: f32) -> bool {
-        if let Some(slot) = self.updates.iter_mut().find(|(h, _)| *h == handle) {
+        if !target.is_finite() {
+            true
+        } else if let Some(slot) = self.updates.iter_mut().find(|(h, _)| *h == handle) {
             slot.1 = target;
             true
         } else if self.updates.len() < self.cap {
@@ -327,6 +346,43 @@ mod tests {
         s.set_target(5.0); // above max
         s.advance(1);
         assert_relative_eq!(s.value_at(0), 1.0, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn reset_starts_at_the_value_and_later_changes_still_glide() {
+        let mut s = Smoother::new(1.0, 0.0, 1.0, 100.0);
+        s.set_target(0.5); // a glide under way must not outlive the reset
+        s.reset(0.0);
+        assert_relative_eq!(s.value_at(0), 0.0);
+        assert_relative_eq!(s.value_at(50), 0.0);
+
+        // 0 → 1 over 100 samples: halfway at sample 50.
+        s.set_target(1.0);
+        assert_relative_eq!(s.value_at(50), 0.5, epsilon = 1e-6);
+
+        s.reset(9.0); // above max
+        assert_relative_eq!(s.value_at(0), 1.0);
+    }
+
+    #[test]
+    fn non_finite_values_are_ignored() {
+        let mut s = Smoother::new(0.0, 0.0, 1.0, 100.0);
+        s.set_target(1.0);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            s.set_target(bad);
+            s.reset(bad);
+        }
+        assert_relative_eq!(s.value_at(50), 0.5, epsilon = 1e-6); // the 0 → 1 glide is untouched
+        s.advance(100);
+        assert_relative_eq!(s.value_at(0), 1.0);
+
+        // In the queue, a NaN must not replace the good value already waiting, nor count as a drop.
+        let mut q = ParamQueue::with_capacity(1);
+        assert!(q.set(ParamHandle(0), 0.25));
+        assert!(q.set(ParamHandle(0), f32::NAN));
+        assert!(q.set(ParamHandle(1), f32::NAN), "ignored, not dropped");
+        let drained: Vec<(ParamHandle, f32)> = q.drain().collect();
+        assert_eq!(drained, vec![(ParamHandle(0), 0.25)]);
     }
 
     #[test]

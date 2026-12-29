@@ -2,18 +2,10 @@
 // suspended, so no render quantum runs and a queued scene never installs; the bench must still show the
 // requested device. Headless Chromium doesn't enforce that policy, so the context is suspended here.
 import { expect, type Page, test } from "@playwright/test";
+import { suspendAudio } from "./support/suspended-audio";
 
 async function openSuspended(page: Page, path: string): Promise<void> {
-  await page.addInitScript(() => {
-    const Native = window.AudioContext;
-    window.AudioContext = class extends Native {
-      constructor(options?: AudioContextOptions) {
-        super(options);
-        (window as unknown as { benchAudio: AudioContext }).benchAudio = this;
-        void this.suspend();
-      }
-    };
-  });
+  await suspendAudio(page);
   await page.goto(path);
   await expect(page.locator(".debug-drawer")).toBeVisible({ timeout: 30_000 });
 }
