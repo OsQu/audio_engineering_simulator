@@ -44,8 +44,8 @@
           onStatus: (message) => {
             detail = message;
           },
-          onError: () => {
-            smokeState = "error";
+          onFailure: (_reason, buildRefused) => {
+            if (buildRefused) smokeState = "error";
           },
           onHealth: () => {},
           onLevel: () => {},

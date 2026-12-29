@@ -3,6 +3,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { Scene } from "../src/scene-store";
 import type { TestSceneSession } from "../src/testing/test-session.svelte";
+import { crashEngine, engineUsage, setLoadFailure, trackEngines } from "./support/engine-faults";
 import { openFixture } from "./support/fixture-page";
 
 const KEY = "aes.scene";
@@ -83,6 +84,55 @@ test("a save the engine refuses falls back to the default scene", async ({ page 
   await expect(page.locator("[data-stage-object]")).toHaveCount(5);
   await expectEngineAlive(page);
   expect(await stored(page)).toBe(raw);
+});
+
+test("a crash after falling back recovers the default scene, not the bad save", async ({
+  page,
+}) => {
+  await trackEngines(page);
+  const raw = JSON.stringify(await badCable(page));
+  await seedSave(page, raw);
+  await page.goto("/");
+  await start(page);
+  const banner = page.getByRole("alert");
+  const notice = page.locator("[data-edit-notice]");
+  await expect(banner).toContainText("Your saved scene can't be used");
+  await expect(notice).toHaveCount(0); // the fallback worked, so there is nothing to recover from
+  await expect
+    .poll(() => engineUsage(page))
+    .toEqual({ contexts: ["closed", "running"], workersCreated: 2, workersLive: 1 });
+  await expectEngineAlive(page);
+
+  await crashEngine(page);
+  await expect(notice).toContainText("crashed");
+  await expect(banner).toContainText("Your saved scene can't be used");
+  await notice.getByRole("button", { name: "Recover" }).click();
+  await expect(notice).toHaveCount(0, { timeout: 15000 });
+  await expect(page.locator("[data-stage-object]")).toHaveCount(6); // with the edit made since
+  await expectEngineAlive(page);
+  await expect
+    .poll(() => engineUsage(page))
+    .toEqual({ contexts: ["closed", "closed", "running"], workersCreated: 3, workersLive: 1 });
+  expect(await stored(page)).toBe(raw);
+});
+
+test("a failed download isn't blamed on the save, which is still tried on the retry", async ({
+  page,
+}) => {
+  await trackEngines(page, { failLoad: true });
+  const good = await defaultScene(page);
+  good.ui.spaces[0].name = "Attic";
+  await seedSave(page, JSON.stringify(good));
+  await page.goto("/");
+  await page.getByRole("button", { name: /start/i }).click();
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await setLoadFailure(page, false);
+  await retry.click();
+  await expect(page.getByRole("button", { name: "Attic" })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("loading a bad save leaves the current scene playing", async ({ page }) => {

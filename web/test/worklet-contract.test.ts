@@ -62,8 +62,10 @@ class FakeSceneEngine {
   static calls: unknown[][] = [];
   static recording = true;
   static rejectPatch = false;
+  static buildError: string | null = null;
   signal_path_latency_ms = 1.25;
   constructor(patch: unknown, soundfonts: unknown) {
+    if (FakeSceneEngine.buildError) throw new Error(FakeSceneEngine.buildError);
     FakeSceneEngine.calls.push(["new", patch, soundfonts]);
     const call =
       (name: string) =>
@@ -134,11 +136,14 @@ interface NodeOptions {
 }
 let processor: Processor;
 let nodeOptions: NodeOptions;
+/** The page's node, whose `onprocessorerror` the browser would call. */
+let pageNode: { onprocessorerror?: (e: { message: string }) => void };
 
 beforeEach(() => {
   FakeSceneEngine.calls = [];
   FakeSceneEngine.recording = true;
   FakeSceneEngine.rejectPatch = false;
+  FakeSceneEngine.buildError = null;
   const registered = loadProcessors();
   const node = { connect: () => {}, disconnect: () => {} };
   vi.stubGlobal(
@@ -155,12 +160,14 @@ beforeEach(() => {
     "AudioWorkletNode",
     class {
       port: FakePort;
+      onprocessorerror?: (e: { message: string }) => void;
       connect = node.connect;
       constructor(_audio: unknown, name: string, options: unknown) {
         const Registered = registered.get(name);
         if (!Registered) throw new Error(`no processor registered as "${name}"`);
         [this.port, workletPort] = FakePort.pair();
         nodeOptions = options as NodeOptions;
+        pageNode = this;
         processor = new Registered(options);
       }
     },
@@ -176,7 +183,7 @@ async function start(options?: Parameters<typeof startEngine>[3]) {
     onStatus: vi.fn(),
     onHealth: vi.fn(),
     onLevel: vi.fn(),
-    onError: vi.fn(),
+    onFailure: vi.fn(),
     onReady: vi.fn(),
     onReadouts: vi.fn(),
     onLosses: vi.fn(),
@@ -216,7 +223,9 @@ describe("names", () => {
   it("the page handles exactly the messages the worklet posts", () => {
     const posted = names(PROCESSOR, /\btype: "(\w+)"/g);
     expect(posted).toContain("ready");
-    expect(names(ENGINE, /d\?\.type === "(\w+)"/g)).toEqual(posted);
+    const lifecycle = names(ENGINE, /\bcase "(\w+)":/g);
+    const routed = names(ENGINE, /^ {2}(\w+): \(h, m\) =>/gm);
+    expect([...lifecycle, ...routed].sort()).toEqual(posted);
   });
 
   it("the worklet handles exactly the messages the page sends", () => {
@@ -282,9 +291,25 @@ describe("bring-up", () => {
   it("says which versions disagree instead of starting", async () => {
     const { handlers } = await start({ topologyProtocolVersion: 99 });
     expect(handlers.onReady).not.toHaveBeenCalled();
-    expect(handlers.onStatus).toHaveBeenCalledWith(
-      `topology protocol mismatch: UI 99, worklet ${TOPOLOGY_PROTOCOL_VERSION}`,
-    );
+    const reason = `topology protocol mismatch: UI 99, worklet ${TOPOLOGY_PROTOCOL_VERSION}`;
+    expect(handlers.onStatus).toHaveBeenCalledWith(reason);
+    expect(handlers.onFailure).toHaveBeenCalledExactlyOnceWith(reason, false);
+  });
+
+  it("reports an engine the worklet couldn't build as the patch's failure", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    FakeSceneEngine.buildError = "bad cable";
+    const { handlers } = await start();
+    expect(handlers.onReady).not.toHaveBeenCalled();
+    expect(handlers.onFailure).toHaveBeenCalledExactlyOnceWith("bad cable", true);
+  });
+
+  it("reports a dead processor once", async () => {
+    const { handlers } = await start();
+    expect(handlers.onFailure).not.toHaveBeenCalled();
+    pageNode.onprocessorerror?.({ message: "unreachable" });
+    pageNode.onprocessorerror?.({ message: "again" });
+    expect(handlers.onFailure).toHaveBeenCalledExactlyOnceWith("unreachable", false);
   });
 });
 
@@ -442,7 +467,7 @@ describe("worklet → page", () => {
     expect(handlers.onPatchRejected).toHaveBeenCalledExactlyOnceWith(8, "bad patch");
     send({ type: "loadPatch", patch: PATCH });
     expect(handlers.onStatus).toHaveBeenLastCalledWith("worklet error: bad patch");
-    expect(handlers.onError).toHaveBeenCalledExactlyOnceWith("bad patch");
+    expect(handlers.onFailure).not.toHaveBeenCalled(); // the running engine is fine
   });
 
   it("meters, transport and health arrive while rendering", async () => {

@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Structural edits that haven't gone through, with what the user can do about them. Mounted by both view
-  // roots so a failure looks and behaves the same in the studio and on the bench, outside any menu.
+  // A dead engine and structural edits that haven't gone through, with what the user can do about them.
+  // Mounted by both view roots so a failure looks and behaves the same in the studio and on the bench,
+  // outside any menu.
   import { editNotices, type EditNoticeAction } from "../edit-notice";
   import type { PatchController } from "../patch-controller.svelte";
   import type { SceneSession } from "../session.svelte";
@@ -11,14 +12,17 @@
   }
   let { session, patch }: Props = $props();
 
-  const notices = $derived(editNotices(session.topology.outcome, session.editFailure));
+  const notices = $derived(
+    editNotices(session.topology.outcome, session.editFailure, session.engine),
+  );
   const heldAfterFailure = $derived(
     patch.failedPickHeld && notices.some((n) => n.kind !== "applying"),
   );
 
   const ACTIONS: Record<EditNoticeAction, { label: string; run: () => void }> = {
     retry: { label: "Retry", run: () => session.retryTopology() },
-    recover: { label: "Recover", run: () => session.recoverTopology() },
+    recover: { label: "Recover", run: () => void session.restartEngine() },
+    "start-again": { label: "Try again", run: () => void session.restartEngine() },
     "dismiss-rejection": { label: "Dismiss", run: () => session.dismissRejection() },
     "dismiss-failure": { label: "Dismiss", run: () => session.dismissFailure() },
   };
@@ -75,7 +79,8 @@
     overflow-wrap: anywhere;
   }
   /* An edit normally settles in a few milliseconds; only say so when it doesn't. */
-  .notice.applying {
+  .notice.applying,
+  .notice.restarting {
     border-color: var(--ae-line-panel);
     animation: appear 0.15s 0.4s both;
   }

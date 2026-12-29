@@ -680,6 +680,9 @@
   </header>
   <Notice {session} />
 
+  <!-- Outside the stage: an engine that never started has none. -->
+  <EditNotice {session} {patch} />
+
   {#if session.ready}
     <div class="stage">
       <!-- Every drawn connection (full cable or portal stub) is resolved once by
@@ -1036,8 +1039,6 @@
           {/if}
         {/snippet}
       </WorldView>
-
-      <EditNotice {session} {patch} />
 
       {#if pendingSourceName}
         <!-- Cross-view patch in progress: a cable end is held from a click on a source jack. Turn to
