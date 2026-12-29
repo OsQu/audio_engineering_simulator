@@ -604,7 +604,7 @@ mod tests {
     fn drive(p: &mut MicPreamp, smoothers: &[Smoother], hot: &[f32]) -> Vec<f32> {
         let inp = hot_and_grounded_cold(hot).map(Lane::Voltage);
         let mut out = [Lane::Voltage(VoltageBuffer::zeros(hot.len(), rate()))];
-        p.process(&Params::new(smoothers), &inp, &mut out);
+        p.process(&Params::new(smoothers, hot.len()), &inp, &mut out);
         out[0].voltage().as_slice().to_vec()
     }
 
