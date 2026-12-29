@@ -90,6 +90,9 @@ pub enum CompileError {
     OutputPortOutOfRange { node: usize, port: usize },
     /// An input port index is past the node's input count.
     InputPortOutOfRange { node: usize, port: usize },
+    /// The output tap is a digital, acoustic or event port. The schedule renders the tap as volts, so
+    /// it must be an analog output.
+    OutputTapNotAnalog { node: usize, port: usize },
     /// Two connections target the same input port — fan-in is modeled by a node with several
     /// input ports, not by two edges into one.
     InputAlreadyConnected { node: usize, port: usize },
@@ -123,6 +126,9 @@ pub enum CompileError {
         analog_hz: f64,
         digital_hz: f64,
     },
+    /// A digital port runs **at** the analog rate (`M = 1`). A converter's filter cuts off at its own
+    /// Nyquist, which must lie below the analog Nyquist, so `M` must be at least 2.
+    NotOversampled { node: usize, rate_hz: f64 },
     /// The block length is not a multiple of a converter's decimation factor `M`, so a block
     /// would not hold a whole number of digital samples.
     BlockLenIndivisible {
@@ -157,6 +163,10 @@ impl fmt::Display for CompileError {
             Self::InputPortOutOfRange { node, port } => {
                 write!(f, "node {node} has no input port {port}")
             }
+            Self::OutputTapNotAnalog { node, port } => write!(
+                f,
+                "the output tap, node {node} output port {port}, is not an analog output"
+            ),
             Self::InputAlreadyConnected { node, port } => {
                 write!(f, "node {node} input port {port} is already connected")
             }
@@ -190,6 +200,11 @@ impl fmt::Display for CompileError {
                 f,
                 "node {node}'s digital rate {digital_hz} Hz does not integer-divide the analog \
                  rate {analog_hz} Hz"
+            ),
+            Self::NotOversampled { node, rate_hz } => write!(
+                f,
+                "node {node}'s digital rate equals the analog rate, {rate_hz} Hz; the analog rate \
+                 must be at least twice the digital rate"
             ),
             Self::BlockLenIndivisible {
                 node,
@@ -615,9 +630,9 @@ impl Schedule {
 /// recompiling or hot-swapping with the same seed gives identical output.
 ///
 /// # Errors
-/// Returns [`CompileError`] if no output is set, a port/node reference is out of range, an
-/// input port is connected twice, a phantom load fans into several engaged supplies, or the
-/// graph has a cycle.
+/// Returns [`CompileError`] if no output is set or it isn't analog, a port/node reference is out of
+/// range, an input port is connected twice, a digital rate doesn't fit the analog rate, a phantom
+/// load fans into several engaged supplies, or the graph has a cycle.
 pub fn compile(
     graph: Graph,
     block_len: usize,
@@ -631,10 +646,8 @@ pub fn compile(
     } = graph;
     let node_count = nodes.len();
 
-    // --- 1. The output tap must exist and reference a real output port. ---
-    let (out_node, out_port) = output.ok_or(CompileError::NoOutput)?;
-    check_node(&nodes, out_node.0)?;
-    check_output_port(&nodes, out_node.0, out_port)?;
+    // --- 1. The output tap must exist and reference a real, analog output port. ---
+    let (out_node, out_port) = check_tap(&nodes, output)?;
 
     // --- 2. Validate every edge's node and port indices up front: both the conductor inference
     //        below and the buffer pool index nodes by them. (Lifting preserves port counts, so a
@@ -1223,6 +1236,20 @@ fn check_output_port(
     }
 }
 
+/// The output tap, checked to be an existing **analog** output port: `process` renders it as volts.
+fn check_tap(
+    nodes: &[Box<dyn Node>],
+    output: Option<(NodeId, usize)>,
+) -> Result<(NodeId, usize), CompileError> {
+    let (node, port) = output.ok_or(CompileError::NoOutput)?;
+    check_node(nodes, node.0)?;
+    check_output_port(nodes, node.0, port)?;
+    if nodes[node.0].outputs()[port].domain() != Domain::Analog {
+        return Err(CompileError::OutputTapNotAnalog { node: node.0, port });
+    }
+    Ok((node, port))
+}
+
 fn check_input_port(nodes: &[Box<dyn Node>], node: usize, port: usize) -> Result<(), CompileError> {
     if port < nodes[node].inputs().len() {
         Ok(())
@@ -1233,7 +1260,7 @@ fn check_input_port(nodes: &[Box<dyn Node>], node: usize, port: usize) -> Result
 
 /// Allocate one pool lane for a port, by domain: an analog lane spans the full `block_len`; a
 /// digital lane spans `block_len / M`, where `M = analog / digital` rate; an event lane is sparse,
-/// pre-allocated to the face's capacity. Validates the integer-divide and block-length constraints.
+/// pre-allocated to the face's capacity. Validates the integer-divide, oversampling and block-length constraints.
 /// `node` names the owner for errors.
 ///
 /// Every digital lane belongs to one converter clock domain; the [`ClockDomainId`] is a placeholder
@@ -1267,6 +1294,12 @@ fn alloc_lane(
         });
     }
     let m = ratio as usize;
+    if m == 1 {
+        return Err(CompileError::NotOversampled {
+            node,
+            rate_hz: rate.as_hz(),
+        });
+    }
     if !block_len.is_multiple_of(m) {
         return Err(CompileError::BlockLenIndivisible {
             node,

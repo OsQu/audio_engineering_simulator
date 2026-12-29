@@ -172,7 +172,7 @@ mod compile_and_solve {
 mod digital_seam {
     use super::super::*;
     use crate::electrical::Ohms;
-    use crate::node::TestSource;
+    use crate::node::{AdConverter, DaConverter, TestSource};
     use crate::port::{AudioFormat, DigitalFace, InputPort, OutputPort};
     use crate::signal::{BitDepth, SampleRate, Volts};
 
@@ -238,7 +238,8 @@ mod digital_seam {
         let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
         let sink = g.add(DigitalSink::new(fmt(48_000.0)));
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0); // digital tap; this test inspects the pool, never calls process
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         let sched = compile(g, 16, analog_rate(), 0).expect("valid digital chain");
 
         let sample_lanes: Vec<&Lane> = sched
@@ -389,8 +390,9 @@ mod digital_seam {
     fn rejects_non_integer_rate() {
         // 44.1 kHz does not integer-divide 384 kHz (384000 / 44100 = 8.707…).
         let mut g = Graph::new();
-        let src = g.add(DigitalSource::new(0.5, fmt(44_100.0)));
-        g.set_output(src, 0);
+        g.add(DigitalSource::new(0.5, fmt(44_100.0)));
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         let err = compile(g, 16, analog_rate(), 0).err().unwrap();
         assert!(
             matches!(err, CompileError::RateIndivisible { node: 0, .. }),
@@ -402,8 +404,9 @@ mod digital_seam {
     fn rejects_indivisible_block_len() {
         // 48 kHz ⇒ M = 8; a block of 10 isn't a multiple of 8.
         let mut g = Graph::new();
-        let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
-        g.set_output(src, 0);
+        g.add(DigitalSource::new(0.5, fmt(48_000.0)));
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         assert_eq!(
             compile(g, 10, analog_rate(), 0).err(),
             Some(CompileError::BlockLenIndivisible {
@@ -415,13 +418,49 @@ mod digital_seam {
     }
 
     #[test]
+    fn rejects_a_non_analog_output_tap() {
+        // `process` renders the tap as volts, so a digital tap must fail here rather than there.
+        let mut g = Graph::new();
+        let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
+        g.set_output(src, 0);
+        assert_eq!(
+            compile(g, 16, analog_rate(), 0).err(),
+            Some(CompileError::OutputTapNotAnalog { node: 0, port: 0 })
+        );
+    }
+
+    #[test]
+    fn rejects_a_converter_at_the_analog_rate() {
+        // A 384 kHz converter on the 384 kHz analog clock: M = 1, so its filter would have to cut off
+        // at 0.5 / M = 0.5 cycles/sample, the analog Nyquist itself. Both directions share the design.
+        let rate = SampleRate::new(384_000.0);
+        let (bits, reference, z) = (BitDepth::new(24), Volts::new(1.0), Ohms::new(150.0));
+        let expected = Some(CompileError::NotOversampled {
+            node: 0,
+            rate_hz: 384_000.0,
+        });
+
+        let mut g = Graph::new();
+        g.add(AdConverter::new(rate, bits, reference, z));
+        let atap = g.add(TestSource::new(Volts::new(1.0), z));
+        g.set_output(atap, 0);
+        assert_eq!(compile(g, 16, analog_rate(), 0).err(), expected);
+
+        let mut g = Graph::new();
+        let da = g.add(DaConverter::new(rate, bits, reference, z));
+        g.set_output(da, 0);
+        assert_eq!(compile(g, 16, analog_rate(), 0).err(), expected);
+    }
+
+    #[test]
     fn rejects_clock_crossing() {
         // Both ends digital (domain matches) but at different rates ⇒ a resample, deferred.
         let mut g = Graph::new();
         let src = g.add(DigitalSource::new(0.5, fmt(48_000.0)));
         let sink = g.add(DigitalSink::new(fmt(96_000.0)));
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0);
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         assert_eq!(
             compile(g, 16, analog_rate(), 0).err(),
             Some(CompileError::ClockCrossingUnsupported {
@@ -2236,7 +2275,8 @@ mod acoustic_seam {
         let src = g.add(AcousticSource::new(Pascals::new(1.0)));
         let sink = g.add(AcousticSink::new());
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0); // acoustic tap; this test only inspects the pool, never calls process
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         let sched = compile(g, 16, analog_rate(), 0).expect("valid acoustic chain");
 
         let pressure_lanes: Vec<&Lane> = sched
@@ -2293,7 +2333,8 @@ mod acoustic_seam {
         let src = g.add(AcousticSource::new(Pascals::new(1.0)));
         let sink = g.add(AnalogSink::new());
         g.connect_ideal(src, 0, sink, 0);
-        g.set_output(src, 0);
+        let atap = g.add(TestSource::new(Volts::new(1.0), Ohms::new(150.0)));
+        g.set_output(atap, 0);
         assert_eq!(
             compile(g, 16, analog_rate(), 0).err(),
             Some(CompileError::DomainMismatch {

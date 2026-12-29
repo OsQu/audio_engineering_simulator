@@ -140,9 +140,7 @@ impl Node for SoundSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::Graph;
     use crate::level::{pascals_to_spl, spl_to_pascals};
-    use crate::schedule::compile;
     use crate::signal::PressureBuffer;
     use crate::test_util::rms;
     use approx::assert_relative_eq;
@@ -215,9 +213,9 @@ mod tests {
     }
 
     #[test]
-    fn phase_free_runs_and_compiles_as_a_tap() {
-        // It compiles as an acoustic output tap (pool inspection only) and its phase continues
-        // across blocks: two 512-sample blocks tile a single 1024-sample reference run bit-for-bit.
+    fn phase_free_runs_across_blocks() {
+        // The phase continues across blocks: two 512-sample blocks tile a single 1024-sample reference
+        // run bit-for-bit.
         let reference = run_source(spl_to_pascals(100.0), 1024);
         let mut s = SoundSource::new(spl_to_pascals(100.0));
         s.prepare(rate());
@@ -229,11 +227,5 @@ mod tests {
             assert_eq!(b1[0].pressure().get(k).get(), reference.get(k).get());
             assert_eq!(b2[0].pressure().get(k).get(), reference.get(k + 512).get());
         }
-
-        // And it is a legal graph node (compiles with an acoustic tap set).
-        let mut g = Graph::new();
-        let src = g.add(SoundSource::new(spl_to_pascals(94.0)));
-        g.set_output(src, 0);
-        assert!(compile(g, 256, rate(), 0).is_ok());
     }
 }
