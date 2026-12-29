@@ -9,7 +9,7 @@
 // engine. The keyboard and Web MIDI note-capture surfaces live here too.
 
 import type { CableType, DeviceDescriptor } from "./catalog";
-import { clampOctave, DEFAULT_VELOCITY, noteForKey, octaveShiftFor } from "./notes";
+import { DEFAULT_VELOCITY, KeyNotes, octaveShiftFor } from "./notes";
 import type { Patch } from "./scene";
 import {
   protocolVersionsMatch,
@@ -410,35 +410,28 @@ function editingText(): boolean {
  *  Returns a **detach** function — the caller attaches it only while an instrument surface is open,
  *  and detaching releases anything still held so a note can't hang past the surface closing. */
 export function wireKeyboard(onNote: NoteSink): () => void {
-  let octave = 0; // shifted by Z/X, in octaves
-  const held = new Set<number>(); // MIDI notes currently down, to suppress key-repeat re-triggers
+  const keys = new KeyNotes();
 
   const onKeyDown = (e: KeyboardEvent): void => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || editingText()) return;
-    const key = e.key.toLowerCase();
-    const shift = octaveShiftFor(key);
+    const shift = octaveShiftFor(e.key);
     if (shift !== null) {
-      octave = clampOctave(octave + shift);
+      keys.shift(shift);
       return;
     }
-    const note = noteForKey(key, octave);
-    if (note === null || held.has(note)) return;
-    held.add(note);
-    onNote(true, note, DEFAULT_VELOCITY);
+    const note = keys.press(e.key);
+    if (note !== null) onNote(true, note, DEFAULT_VELOCITY);
   };
 
   const onKeyUp = (e: KeyboardEvent): void => {
-    const note = noteForKey(e.key, octave);
-    if (note === null || !held.has(note)) return;
-    held.delete(note);
-    onNote(false, note, 0);
+    const note = keys.release(e.key);
+    if (note !== null) onNote(false, note, 0);
   };
 
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   return () => {
-    for (const note of held) onNote(false, note, 0); // release held notes on unfocus
-    held.clear();
+    for (const note of keys.releaseAll()) onNote(false, note, 0); // release held notes on unfocus
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
   };

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BASE_C,
   clampOctave,
+  KeyNotes,
   noteForKey,
   noteName,
   OCTAVE_MAX,
@@ -59,5 +60,43 @@ describe("noteName", () => {
     expect(noteName(69)).toBe("A4"); // A440
     expect(noteName(72)).toBe("C5");
     expect(noteName(0)).toBe("C-1"); // lowest MIDI note
+  });
+});
+
+describe("KeyNotes", () => {
+  it("releases the note a key started, even after the octave moved", () => {
+    const keys = new KeyNotes();
+    expect(keys.press("a")).toBe(60);
+    keys.shift(1);
+    expect(keys.release("a")).toBe(60);
+    expect(keys.press("a")).toBe(72);
+    keys.shift(-1);
+    expect(keys.release("A")).toBe(72); // Shift pressed in the meantime
+  });
+
+  it("starts a note two keys share once, and stops it when the last one is released", () => {
+    const keys = new KeyNotes();
+    expect(keys.press("k")).toBe(72);
+    keys.shift(1);
+    expect(keys.press("a")).toBeNull();
+    expect(keys.release("k")).toBeNull();
+    expect(keys.release("a")).toBe(72);
+  });
+
+  it("ignores a key that is already down, isn't a note key, or was never pressed", () => {
+    const keys = new KeyNotes();
+    keys.press("a");
+    keys.shift(1);
+    expect(keys.press("a")).toBeNull();
+    expect(keys.press("q")).toBeNull();
+    expect(keys.release("s")).toBeNull();
+  });
+
+  it("lets go of everything held", () => {
+    const keys = new KeyNotes();
+    keys.press("a");
+    keys.press("d");
+    expect(keys.releaseAll()).toEqual([60, 64]);
+    expect(keys.release("a")).toBeNull();
   });
 });
