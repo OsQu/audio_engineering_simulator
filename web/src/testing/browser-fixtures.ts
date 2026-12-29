@@ -10,7 +10,8 @@ export type BrowserFixtureId =
   | "cable-portal"
   | "patch-gestures"
   | "patch-matrix"
-  | "rack-drag";
+  | "rack-drag"
+  | "rear-rack";
 
 export interface BrowserFixture {
   id: BrowserFixtureId;
@@ -126,6 +127,21 @@ const rackDrag: BrowserFixture = {
   scene: rackScene(),
 };
 
+// A rear-facing rack whose unit still stores a stale front facing, beside free gear standing off the
+// placement grid.
+const rearRack = (): BrowserFixture => {
+  const base = rackScene();
+  base.ui.racks[0].facing = "back";
+  base.patch.devices.push({ id: "off-grid-source", typeId: "fixture_source" });
+  base.ui.placements["off-grid-source"] = free(2013);
+  return {
+    id: "rear-rack",
+    catalog: [fixtureCompressor, fixtureSource],
+    cables: [],
+    scene: base,
+  };
+};
+
 const cableHover: BrowserFixture = {
   id: "cable-hover",
   catalog: [fixtureSource, fixtureSink],
@@ -219,6 +235,7 @@ const fixtures: Readonly<Record<BrowserFixtureId, BrowserFixture>> = {
   "patch-gestures": patchGestures,
   "patch-matrix": patchMatrix,
   "rack-drag": rackDrag,
+  "rear-rack": rearRack(),
 };
 
 export function browserFixture(id: string): BrowserFixture | undefined {

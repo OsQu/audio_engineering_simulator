@@ -8,7 +8,11 @@
 // `ctx.view`, not the four near-duplicate helpers this replaces.
 
 import { type DeviceDescriptor, descriptorFor } from "./catalog";
-import { type PlacementPreview, resolveEffectivePlacement } from "./effective-placement";
+import {
+  type PlacementPreview,
+  placementFacing,
+  resolveEffectivePlacement,
+} from "./effective-placement";
 import type { DeviceFacing, Rack, Scene } from "./scene-store";
 import {
   footprint,
@@ -57,7 +61,7 @@ export function effectiveFacing(
   }
   const place = scene.ui.placements[deviceId];
   if (!place) return scene.ui.bench?.[deviceId]?.facing ?? "front";
-  return place.rack ? (rackById(scene, place.rack.id)?.facing ?? place.facing) : place.facing;
+  return placementFacing(scene, place);
 }
 
 // How many U a device occupies — 0 if it isn't rackmount gear (so it never mounts in a rack).
