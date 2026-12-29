@@ -11,7 +11,7 @@ import {
   topmostDeviceAt,
 } from "./support/fixture-page";
 
-const TOOLBAR_GRACE_MS = 300; // WorldView's hideChromeSoon delay
+const TOOLBAR_GRACE_MS = 300; // ToolbarReveal's close delay
 
 const paintLayer = (locator: Locator): Promise<string | null> =>
   locator.getAttribute("data-paint-layer");

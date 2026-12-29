@@ -26,6 +26,7 @@
   import type { SocketPick } from "../patch-targets";
   import { readStageFrame, stageGestures } from "../stage-gestures";
   import type { Rect2 } from "../spatial";
+  import { ToolbarReveal } from "../toolbar-reveal.svelte";
   import { LAYER_Z, type ObjectLayer } from "../view-resolution";
   import type { SurfacePoint, WorldApi } from "../world-api";
   import DeviceChrome from "./DeviceChrome.svelte";
@@ -136,24 +137,7 @@
     api = worldApi;
   });
 
-  // A toolbar can be wider than the device that reveals it. Keep it open briefly after the pointer
-  // leaves the chassis so a diagonal move toward an overhanging control (usually remove, at the far
-  // right) can reach the toolbar. The toolbar lives in the interaction layer, not inside the chassis, so
-  // its own enter/focus cancels the close. Nothing here changes physical stacking.
-  let openChromeId = $state<string | null>(null);
-  let chromeCloseTimer: ReturnType<typeof setTimeout> | undefined;
-  function showChrome(id: string): void {
-    if (chromeCloseTimer !== undefined) clearTimeout(chromeCloseTimer);
-    chromeCloseTimer = undefined;
-    openChromeId = id;
-  }
-  function hideChromeSoon(id: string): void {
-    if (chromeCloseTimer !== undefined) clearTimeout(chromeCloseTimer);
-    chromeCloseTimer = setTimeout(() => {
-      if (openChromeId === id) openChromeId = null;
-      chromeCloseTimer = undefined;
-    }, 300);
-  }
+  const toolbars = new ToolbarReveal();
 
   const legalAt = (id: string, x: number, y: number): boolean => canPlace?.(id, x, y) ?? true;
 
@@ -316,10 +300,10 @@
         role="button"
         tabindex="0"
         aria-label="{it.id} — drag to move"
-        onpointerenter={() => showChrome(it.id)}
-        onpointerleave={() => hideChromeSoon(it.id)}
-        onfocusin={() => showChrome(it.id)}
-        onfocusout={() => hideChromeSoon(it.id)}
+        onpointerenter={() => toolbars.show(it.id)}
+        onpointerleave={() => toolbars.hideSoon(it.id)}
+        onfocusin={() => toolbars.show(it.id)}
+        onfocusout={() => toolbars.hideSoon(it.id)}
         onkeydown={(e) => onDeviceKey(e, it)}
       >
         <div class="content">{@render item(it.id)}</div>
@@ -344,23 +328,15 @@
       {/each}
       {#if controls}
         {#each items as it (it.id)}
-          <!-- The anchor box spans the chassis' top edge; DeviceChrome sits flush above it. -->
-          <div
-            class="object-chrome"
-            data-chrome-for={it.id}
-            role="toolbar"
-            tabindex="-1"
-            aria-label="{it.id} controls"
-            class:open={openChromeId === it.id}
-            style="left: {it.rect.x}px; bottom: {it.rect.y + it.rect.height}px; width: {it.rect
+          <DeviceChrome
+            id={it.id}
+            name={it.id}
+            reveal={toolbars}
+            anchor="left: {it.rect.x}px; bottom: {it.rect.y + it.rect.height}px; width: {it.rect
               .width}px;"
-            onpointerenter={() => showChrome(it.id)}
-            onpointerleave={() => hideChromeSoon(it.id)}
-            onfocusin={() => showChrome(it.id)}
-            onfocusout={() => hideChromeSoon(it.id)}
           >
-            <DeviceChrome>{@render controls(it.id)}</DeviceChrome>
-          </div>
+            {@render controls(it.id)}
+          </DeviceChrome>
         {/each}
       {/if}
     </div>
@@ -462,24 +438,9 @@
   .drag-outline.illegal {
     outline: 2px solid #d9534f;
   }
-  /* A zero-height anchor on the chassis' top edge; DeviceChrome positions itself above it. */
-  .object-chrome {
-    position: absolute;
-    height: 0;
-  }
   .device:focus-visible {
     outline: 2px solid var(--ae-signal-mic-lit);
     outline-offset: 1px;
-  }
-  /* Reveal the shared header (DeviceChrome) while its object is open (hovered/focused, plus the grace
-     period). The revealed bar is a solid hit target: a gap between its controls must not fall through to
-     the chassis beneath (e.g. a rack frame), which would hand the open toolbar to that object. A closed
-     bar takes no hits. */
-  .object-chrome.open :global(.device-chrome),
-  .object-chrome:focus-within :global(.device-chrome) {
-    opacity: 1;
-    transform: none;
-    pointer-events: auto;
   }
   .content {
     flex: 1;

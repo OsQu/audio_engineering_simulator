@@ -43,6 +43,7 @@
   import { connectionKind, connKey, toggleBenchFacing } from "./scene-ops";
   import type { SceneSession } from "./session.svelte";
   import { footprint, RACK_UNIT_MM } from "./spatial";
+  import { ToolbarReveal } from "./toolbar-reveal.svelte";
   import type { SurfacePoint, WorldApi } from "./world-api";
   import { BENCH_DEVICE } from "./workbench-scene";
   import { benchCableInput, benchVisibleFaces } from "./view-resolver";
@@ -144,24 +145,8 @@
   // model the scene view uses); the DUT shows both faces and never rotates. The parent supplies both the
   // committed-or-preview offset and active drag identity. Bench placement is free — no walls/racks,
   // overlaps allowed.
-  // A supporting device's toolbar can overhang its narrow chassis. Give diagonal pointer travel to an
-  // overhanging button a short grace period instead of hiding the toolbar the instant the chassis ends.
-  // The toolbar lives in the interaction layer, so its own enter/focus cancels the close;
-  // nothing here changes physical stacking.
-  let openChromeId = $state<string | null>(null);
-  let chromeCloseTimer: ReturnType<typeof setTimeout> | undefined;
-  function showChrome(id: string): void {
-    if (chromeCloseTimer !== undefined) clearTimeout(chromeCloseTimer);
-    chromeCloseTimer = undefined;
-    openChromeId = id;
-  }
-  function hideChromeSoon(id: string): void {
-    if (chromeCloseTimer !== undefined) clearTimeout(chromeCloseTimer);
-    chromeCloseTimer = setTimeout(() => {
-      if (openChromeId === id) openChromeId = null;
-      chromeCloseTimer = undefined;
-    }, 300);
-  }
+  const toolbars = new ToolbarReveal();
+
   // --- Presented faces ---------------------------------------------------------------
   // The DUT's front/back slots never flip; only a supporting device's single slot does.
   const flips = new FlipController({
@@ -574,10 +559,10 @@
             style:transform="translate({offsetFor(bd.id).x}px, {offsetFor(bd.id).y}px)"
             style:z-index={layerZ(bd.id)}
             use:benchHome={bd.id}
-            onpointerenter={() => showChrome(bd.id)}
-            onpointerleave={() => hideChromeSoon(bd.id)}
-            onfocusin={() => showChrome(bd.id)}
-            onfocusout={() => hideChromeSoon(bd.id)}
+            onpointerenter={() => toolbars.show(bd.id)}
+            onpointerleave={() => toolbars.hideSoon(bd.id)}
+            onfocusin={() => toolbars.show(bd.id)}
+            onfocusout={() => toolbars.hideSoon(bd.id)}
           >
             {#if isDut}<span class="dev-name muted">{bd.desc.name}</span>{/if}
             <!-- Keyed by index (stable per device) so a supporting device's single face-card persists
@@ -664,54 +649,43 @@
             ></div>
           {/if}
           {#if frame && (isFocusable(bd.desc) || !isDut)}
-            <div
-              class="object-chrome"
-              data-chrome-for={bd.id}
-              role="toolbar"
-              tabindex="-1"
-              aria-label="{bd.desc.name} controls"
-              class:open={openChromeId === bd.id}
-              style:left="{frame.x}px"
-              style:top="{frame.y}px"
-              style:width="{frame.width}px"
-              onpointerenter={() => showChrome(bd.id)}
-              onpointerleave={() => hideChromeSoon(bd.id)}
-              onfocusin={() => showChrome(bd.id)}
-              onfocusout={() => hideChromeSoon(bd.id)}
+            <DeviceChrome
+              id={bd.id}
+              name={bd.desc.name}
+              reveal={toolbars}
+              anchor="left: {frame.x}px; top: {frame.y}px; width: {frame.width}px;"
             >
-              <DeviceChrome>
-                {#if onOpen && isFocusable(bd.desc)}
+              {#if onOpen && isFocusable(bd.desc)}
+                <button
+                  type="button"
+                  class="flip-btn open-btn"
+                  aria-label="open {bd.desc.name}"
+                  onclick={() => onOpen?.(bd.id)}
+                >
+                  ⛶ open
+                </button>
+              {/if}
+              {#if !isDut}
+                <button
+                  type="button"
+                  class="flip-btn"
+                  aria-label="rotate {bd.desc.name}"
+                  onclick={() => flipDevice(bd.id)}
+                >
+                  ⟲ {facing === "back" ? "front" : "back"}
+                </button>
+                {#if onRemove}
                   <button
                     type="button"
-                    class="flip-btn open-btn"
-                    aria-label="open {bd.desc.name}"
-                    onclick={() => onOpen?.(bd.id)}
+                    class="flip-btn remove-btn"
+                    aria-label="remove {bd.desc.name}"
+                    onclick={() => onRemove?.(bd.id)}
                   >
-                    ⛶ open
+                    ✕ remove
                   </button>
                 {/if}
-                {#if !isDut}
-                  <button
-                    type="button"
-                    class="flip-btn"
-                    aria-label="rotate {bd.desc.name}"
-                    onclick={() => flipDevice(bd.id)}
-                  >
-                    ⟲ {facing === "back" ? "front" : "back"}
-                  </button>
-                  {#if onRemove}
-                    <button
-                      type="button"
-                      class="flip-btn remove-btn"
-                      aria-label="remove {bd.desc.name}"
-                      onclick={() => onRemove?.(bd.id)}
-                    >
-                      ✕ remove
-                    </button>
-                  {/if}
-                {/if}
-              </DeviceChrome>
-            </div>
+              {/if}
+            </DeviceChrome>
           {/if}
         {/each}
       </div>
@@ -875,11 +849,6 @@
     outline: 2px dashed rgba(255, 255, 255, 0.35);
     outline-offset: 1px;
   }
-  /* A zero-height anchor on the group's top edge; DeviceChrome positions itself above it. */
-  .object-chrome {
-    position: absolute;
-    height: 0;
-  }
   .dev-name {
     letter-spacing: var(--ae-legend-spacing, 0.05em);
     text-transform: uppercase;
@@ -914,16 +883,6 @@
   .face-label {
     letter-spacing: var(--ae-legend-spacing, 0.05em);
     text-transform: uppercase;
-  }
-  /* Reveal the shared header (DeviceChrome) while its device is open (hovered/focused, plus the grace
-     period). The revealed bar is a solid hit target: a gap between its controls must not fall through to
-     the chassis beneath (e.g. a rack frame), which would hand the open toolbar to that object. A closed
-     bar takes no hits. */
-  .object-chrome.open :global(.device-chrome),
-  .object-chrome:focus-within :global(.device-chrome) {
-    opacity: 1;
-    transform: none;
-    pointer-events: auto;
   }
   /* Rotate a supporting device front↔back — a chip in the hover header. */
   .flip-btn {
