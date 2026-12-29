@@ -204,7 +204,8 @@ inspect or edit these seams:
 - `crates/engine/src/node*.rs` — only for an additive node that fits the existing `Node`/signal/param/
   readout contracts unchanged.
 - `web/src/widgets/<Device>.svelte` — bespoke front and rear faces.
-- `web/src/device-ui.ts` — faceplate registration and an optional dedicated focus surface.
+- `web/src/device-ui.ts` — faceplate registration, and the component of a new dedicated focus surface.
+- `web/src/focus.ts` — which device types open a dedicated focus surface, and which one.
 - `web/src/skin.ts` and `web/src/styles/tokens.css` — skin choices or genuinely reusable visual tokens.
 - `web/test/faceplates/<device>.test.ts` — preferred device-owned exposed-face coverage; use the central
   test file only when the current harness requires a small declared aggregation edit.

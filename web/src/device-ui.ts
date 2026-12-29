@@ -7,8 +7,8 @@
 //   • `deviceUi(typeId)`  — the in-world faceplate (the panel you see in the rack / on the desk).
 //   • `focusUi(typeId)`   — the surface shown large in the focus overlay; a device may register a
 //                           richer/alternate one (a mixing console), else it reuses its faceplate.
-// Whether a device is *focusable at all* is decided by focus.ts (pure, unit-tested); this module only
-// maps a focusable type to its surface component.
+// Whether a device is *focusable at all*, and which surface it opens, is decided by focus.ts (pure,
+// unit-tested); this module only maps that surface to its component.
 
 import type { Component } from "svelte";
 import type {
@@ -18,6 +18,7 @@ import type {
   ReadoutDescriptor,
 } from "./catalog";
 import type { TransportState } from "./engine";
+import { type FocusSurface, focusSurfaceOf } from "./focus";
 import type { TrackUi } from "./scene-store";
 import type { TakeWaveform } from "./waveform";
 import Computer from "./widgets/Computer.svelte";
@@ -112,25 +113,17 @@ export function deviceUi(typeId: string): Component<DeviceUiProps> {
   return FACEPLATES[typeId] ?? Panel;
 }
 
-/** Dedicated focus surfaces by type (shown large in the focus overlay). Keys must match focus.ts's
- *  `DEDICATED_FOCUS_SURFACES` (the focusability authority). A type not listed reuses its faceplate. */
-const FOCUS_SURFACES: Record<string, Component<DeviceUiProps>> = {
-  channel_strip: Console,
-  scarlett_8i6: FocusriteControl,
-  computer: ComputerMixer,
-  midi_controller: MidiControllerFocus,
-  electric_guitar: GuitarFocus,
-  acoustic_guitar: GuitarFocus,
+/** The component that draws each dedicated focus surface; which types open which is decided in focus.ts. */
+const FOCUS_COMPONENTS: Record<FocusSurface, Component<DeviceUiProps>> = {
+  console: Console,
+  "focusrite-control": FocusriteControl,
+  "computer-mixer": ComputerMixer,
+  keybed: MidiControllerFocus,
+  guitar: GuitarFocus,
 };
 
 /** The focus-surface component for a device type — its dedicated surface, else its in-world faceplate. */
 export function focusUi(typeId: string): Component<DeviceUiProps> {
-  return FOCUS_SURFACES[typeId] ?? deviceUi(typeId);
-}
-
-/** Whether a type has a *dedicated* (software) focus surface, vs reusing its physical faceplate. The focus
- *  overlay renders a dedicated surface at its own UI scale, but **magnifies** a physical faceplate (which
- *  is now sized in real mm) so it reads large — a zoomed physical view. */
-export function hasFocusSurface(typeId: string): boolean {
-  return typeId in FOCUS_SURFACES;
+  const surface = focusSurfaceOf(typeId);
+  return surface ? FOCUS_COMPONENTS[surface] : deviceUi(typeId);
 }
