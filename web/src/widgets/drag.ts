@@ -1,10 +1,11 @@
 // Shared pointer-drag + keyboard logic for the continuous widgets (Knob, Fader). A real knob/fader is
 // operated by dragging vertically; we map vertical travel onto the widget's **normalized position**
 // (0..1), then through the param's taper to its value — so a `log` gain knob moves dB-linearly and a
-// `linear` control moves value-linearly. Shift gives fine control, and pointer capture keeps the drag
-// tracking outside the element.
+// `linear` control moves value-linearly. Shift gives fine control, and the shared pointer session
+// keeps the drag tracking outside the element.
 
 import type { ParamDescriptor } from "../catalog";
+import { beginPointerSession } from "../pointer-session";
 import { fromNorm, toNorm } from "./taper";
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -21,26 +22,24 @@ interface DragOptions {
   travelPx?: number;
 }
 
-/** Begin a vertical pointer-drag from `e` on its target: drag up to increase, Shift for fine control. */
+/** Begin a vertical pointer-drag from `e` on its target: drag up to increase, Shift for fine control.
+ *  Only a primary press starts one. Every move is applied as it happens, so a cancel just stops the drag
+ *  and leaves the control where it is. */
 export function verticalDrag(e: PointerEvent, opts: DragOptions): void {
-  const el = e.currentTarget as Element;
   const startY = e.clientY;
   const startNorm = toNorm(opts.param, opts.value);
   const travel = opts.travelPx ?? 180;
-  el.setPointerCapture(e.pointerId);
 
-  const move = (ev: PointerEvent): void => {
-    const dy = startY - ev.clientY; // up = increase
-    const fine = ev.shiftKey ? 0.2 : 1;
-    const norm = clamp(startNorm + (dy / travel) * fine, 0, 1);
-    opts.onChange(fromNorm(opts.param, norm));
-  };
-  const up = (): void => {
-    el.removeEventListener("pointermove", move as EventListener);
-    el.removeEventListener("pointerup", up);
-  };
-  el.addEventListener("pointermove", move as EventListener);
-  el.addEventListener("pointerup", up);
+  beginPointerSession(e.currentTarget as Element, e, {
+    move: (ev) => {
+      const dy = startY - ev.clientY; // up = increase
+      const fine = ev.shiftKey ? 0.2 : 1;
+      const norm = clamp(startNorm + (dy / travel) * fine, 0, 1);
+      opts.onChange(fromNorm(opts.param, norm));
+    },
+    release: () => {},
+    cancel: () => {},
+  });
 }
 
 /** New value for an arrow-key press (Shift = finer), or `null` if `e` isn't an arrow key. Steps in
