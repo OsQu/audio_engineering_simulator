@@ -44,7 +44,7 @@
 
 use super::Node;
 use crate::byte_ring::ByteRing;
-use crate::daw::{DawControl, drain_ring_into};
+use crate::daw::{DawControl, DawFace, drain_ring_into};
 use crate::param::{Params, Smoother, smooth_samples};
 use crate::port::{AudioFormat, DigitalFace, InputPort, OutputPort};
 use crate::signal::{BitDepth, Lane, SampleRate};
@@ -55,6 +55,8 @@ use crate::transport::Transport;
 /// (playback + monitored) signal by a per-track fader, against the DAW [`Transport`] it owns. Routing
 /// and bus summing are a downstream [`Matrix`](super::Matrix)'s job. See the module docs.
 pub struct MultitrackRecorder {
+    /// The digital rate this recorder was built at.
+    rate: SampleRate,
     n_sends: usize,
     n_tracks: usize,
     /// Per-track assigned send lane — the source it records and (when monitoring) hears.
@@ -81,6 +83,10 @@ impl MultitrackRecorder {
     ///
     /// [`Matrix`]: super::Matrix
     const MAX_GAIN: f32 = 4.0;
+    /// Lowest fader gain: fully closed.
+    const MIN_GAIN: f32 = 0.0;
+    /// A fresh track's fader gain: unity.
+    const DEFAULT_GAIN: f32 = 1.0;
     const SMOOTH_MS: f32 = 5.0;
 
     /// Bytes reserved per track per direction for the in-flight PCM stream. 32 KiB ≈ 8k `f32` frames
@@ -106,13 +112,14 @@ impl MultitrackRecorder {
         let output_face = DigitalFace::new(AudioFormat::new(rate, bits, n_tracks as u16));
 
         Self {
+            rate,
             n_sends,
             n_tracks,
             input: (0..n_tracks).map(|t| t.min(n_sends - 1)).collect(),
             armed: vec![false; n_tracks],
             monitoring: vec![true; n_tracks],
             level: (0..n_tracks)
-                .map(|_| Smoother::new(1.0, 0.0, Self::MAX_GAIN, glide))
+                .map(|_| Smoother::new(Self::DEFAULT_GAIN, Self::MIN_GAIN, Self::MAX_GAIN, glide))
                 .collect(),
             inbound: (0..n_tracks)
                 .map(|_| ByteRing::with_capacity(Self::STREAM_RING_BYTES))
@@ -290,6 +297,15 @@ impl Node for MultitrackRecorder {
 /// controls, and file-byte streams over this facade (resolved `device → node → daw()`). Every method
 /// is off the hot path (host gestures between blocks) and total (bad track/lane ⇒ no-op / empty drain).
 impl DawControl for MultitrackRecorder {
+    fn face(&self) -> DawFace {
+        DawFace {
+            rate: self.rate,
+            track_level_min: Self::MIN_GAIN,
+            track_level_max: Self::MAX_GAIN,
+            track_level_default: Self::DEFAULT_GAIN,
+        }
+    }
+
     fn track_count(&self) -> usize {
         self.n_tracks
     }
@@ -402,6 +418,28 @@ mod tests {
         assert_eq!(r.inputs()[0].domain(), Domain::DigitalAudio);
         // The fader is a recorder-owned smoother driven over the control seam, not an exposed param.
         assert_eq!(r.params().len(), 0);
+    }
+
+    #[test]
+    fn the_declared_face_is_what_the_faders_and_clock_do() {
+        // A 44.1 kHz recorder, so a rate that isn't its own would show.
+        let mut r = MultitrackRecorder::new(SampleRate::new(44_100.0), bits(), 1, 1);
+        let face = DawControl::face(&r);
+        assert_eq!(face.rate, SampleRate::new(44_100.0));
+
+        // Settle the fader at `target` with a unit input: the output is the gain actually applied.
+        let mut gain_at = |target: Option<f32>| {
+            if let Some(target) = target {
+                r.set_track_level(0, target);
+            }
+            let ins = sends(&[1.0], 1024);
+            let mut outs = tracks_out(1, 1024);
+            r.process(&Params::EMPTY, &ins, &mut outs);
+            outs[0].sample().as_slice()[1023]
+        };
+        assert_eq!(gain_at(None), face.track_level_default);
+        assert_eq!(gain_at(Some(100.0)), face.track_level_max);
+        assert_eq!(gain_at(Some(-1.0)), face.track_level_min);
     }
 
     #[test]

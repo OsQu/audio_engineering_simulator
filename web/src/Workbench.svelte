@@ -449,6 +449,8 @@
               ports={f.desc.ports}
               readouts={f.desc.readouts}
               configs={f.desc.configs}
+              matrix={f.desc.matrix}
+              recorder={f.desc.recorder}
               valueFor={(id) => session.paramValue(f.device.id, f.desc, id)}
               readingFor={(id) => session.readingFor(f.device.id, id)}
               onParam={(p, v) => session.onParamInput(f.device.id, p, v)}

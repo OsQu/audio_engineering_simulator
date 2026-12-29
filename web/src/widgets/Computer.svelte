@@ -39,7 +39,7 @@
     <div class="front" style={faceVars}>
       <span class="wordmark">Computer</span>
       <div class="banks">
-        {#each banks as bank (bank.caption)}
+        {#each banks as bank (bank.group)}
           <div class="bank">
             <Legend text={bank.caption} />
             <div class="meters">

@@ -11,6 +11,10 @@ use engine::{
 /// This device's own converter clock — per-device, never a global digital rate.
 const SCARLETT_CLOCK_HZ: f64 = 48_000.0;
 
+/// The peak volts at which this device's ADs reach digital full scale. The input meters sit right
+/// ahead of the preamp ADs, so their peak readouts publish it as the converter's clip point.
+const SCARLETT_AD_FULL_SCALE: Volts = Volts::new(1.0);
+
 /// The 8i6 preamp input impedances. Line-level (default) keeps today's 10 kΩ; instrument/hi-Z (INST
 /// engaged) is ~1.5 MΩ so a high-output-impedance pickup isn't loaded down. The choice is baked into
 /// the loading divider at compile, so it's a structural config (a toggle recompiles), not a param.
@@ -67,7 +71,7 @@ fn scarlett_ad(z_in_ohms: f32) -> Box<dyn Node> {
     Box::new(AdConverter::new(
         SampleRate::new(SCARLETT_CLOCK_HZ),
         BitDepth::new(BITS),
-        Volts::new(1.0),
+        SCARLETT_AD_FULL_SCALE,
         Ohms::new(z_in_ohms),
     ))
 }
@@ -675,18 +679,22 @@ pub(super) const SCARLETT_8I6: CatalogEntry = CatalogEntry {
         ReadoutUi {
             label: "In 1 VU",
             unit: "VU",
+            full_scale: None,
         },
         ReadoutUi {
             label: "In 1 Peak",
             unit: "dBu",
+            full_scale: Some(SCARLETT_AD_FULL_SCALE),
         },
         ReadoutUi {
             label: "In 2 VU",
             unit: "VU",
+            full_scale: None,
         },
         ReadoutUi {
             label: "In 2 Peak",
             unit: "dBu",
+            full_scale: Some(SCARLETT_AD_FULL_SCALE),
         },
     ]),
     // INST/hi-Z per preamp: a structural toggle selecting the channel's input impedance (line

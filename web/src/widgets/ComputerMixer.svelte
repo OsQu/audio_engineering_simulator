@@ -11,10 +11,12 @@
   // record off (playback only), **Record** rolls with record on (armed tracks capture *and* recorded
   // tracks play — overdub), **Stop** halts. So the button states derive from `rolling`/`recording` alone.
   import { untrack } from "svelte";
-  import type { ParamDescriptor } from "../catalog";
+  import type { LevelRange, ParamDescriptor } from "../catalog";
   import { makeHandle, setDeviceHandle } from "../device-handle";
   import type { DeviceUiProps } from "../device-ui";
+  import { peakIds } from "../meter-banks";
   import type { TrackUi } from "../scene-store";
+  import { formatPlayhead, rulerSeconds, timelineLength } from "../timeline";
   import Fader from "./Fader.svelte";
   import Reading from "./Reading.svelte";
   import RoutingGrid from "./RoutingGrid.svelte";
@@ -30,65 +32,44 @@
   const rolling = $derived(transport?.rolling ?? false);
   const recording = $derived(transport?.recording ?? false);
 
-  // Readout ids per bank, matched by the descriptor's generated labels ("Send 1 Peak", "Track 1 Peak",
-  // …). Track strips show their track's peak; the send/return rows show each lane's peak. Variable ids
-  // (not literal) so the faceplate-coverage scan stays clean — every param is a crossbar crosspoint.
-  const peaksMatching = (prefix: string): number[] =>
-    (props.readouts ?? [])
-      .filter((r) => r.label.startsWith(prefix) && r.label.endsWith(" Peak"))
-      .map((r) => r.id);
-  const trackPeaks = $derived(peaksMatching("Track "));
-  const sendPeaks = $derived(peaksMatching("Send "));
-  const returnPeaks = $derived(peaksMatching("Return "));
+  // Peak-meter readout ids by lane. Track strips show their track's peak; the send/return rows show each
+  // lane's. (Non-literal ids, so the faceplate-coverage scan stays clean — every param is a crosspoint.)
+  const trackPeaks = $derived(peakIds(props.readouts ?? [], "track"));
+  const sendPeaks = $derived(peakIds(props.readouts ?? [], "send"));
+  const returnPeaks = $derived(peakIds(props.readouts ?? [], "return"));
 
-  // The in-sim digital-domain rate the playhead counts in (128 samples/block @ 48 kHz). Only used to
-  // render the playhead as time — the transport itself is clocked entirely inside the simulation.
-  const DIGITAL_RATE_HZ = 48000;
-
-  // One shared timeline for the whole arrangement: long enough to hold the longest take and the current
-  // playhead, with a 4 s minimum so an empty session still shows a ruler. Every lane's clip width and the
-  // single playhead map [0, timelineSamples] → [0%, 100%] of the lanes column — so one play-ahead drives
-  // them all (no per-lane cursor).
-  const MIN_TIMELINE_SAMPLES = DIGITAL_RATE_HZ * 4;
-  const timelineSamples = $derived.by(() => {
-    let max = MIN_TIMELINE_SAMPLES;
-    for (let t = 0; t < tracks.length; t++) {
-      const wf = daw?.waveform(t);
-      if (wf && wf.samples > max) max = wf.samples;
-    }
-    return Math.max(max, transport?.playhead ?? 0);
+  // One shared timeline for the whole arrangement, in samples of the DAW's own clock (`rateHz`). Every
+  // lane's clip width and the single playhead map the timeline → [0%, 100%] of the lanes column —
+  // so one playhead drives them all (no per-lane cursor). The rate only turns samples into the time
+  // shown; the transport itself is clocked entirely inside the simulation.
+  const playhead = $derived(transport?.playhead ?? 0);
+  const timeline = $derived.by(() => {
+    const rateHz = props.recorder?.sampleRateHz;
+    if (rateHz === undefined) return undefined;
+    const takes = tracks.map((_, t) => daw?.waveform(t)?.samples ?? 0);
+    const samples = timelineLength(rateHz, takes, playhead);
+    return {
+      samples,
+      playheadText: formatPlayhead(rateHz, playhead),
+      ticks: rulerSeconds(rateHz, samples).map((sec) => ({
+        sec,
+        pct: ((sec * rateHz) / samples) * 100,
+      })),
+    };
   });
-  const playheadPct = $derived(((transport?.playhead ?? 0) / timelineSamples) * 100);
-  // Whole-second ruler ticks strictly inside the timeline (the exact end tick is dropped so labels
-  // never overflow the right edge).
-  const rulerSecs = $derived(
-    Array.from({ length: Math.ceil(timelineSamples / DIGITAL_RATE_HZ) }, (_, i) => i).filter(
-      (s) => s * DIGITAL_RATE_HZ < timelineSamples,
-    ),
-  );
-  const secPct = (sec: number): number => ((sec * DIGITAL_RATE_HZ) / timelineSamples) * 100;
 
   // A synthetic descriptor so a track's level rides the shared `Fader` widget (its label carries the
   // track name, so the name + value render beneath the fader — the "labels down in the mixer" bit). The
-  // level is driven over the DAW seam (`setTrackLevel`), not as an exposed param, so id is unused.
-  function levelParam(t: number, track: TrackUi): ParamDescriptor {
+  // level is driven over the DAW seam (`setTrackLevel`), not as an exposed param, so id is unused; its
+  // range is the recorder's.
+  function levelParam(t: number, track: TrackUi, range: LevelRange): ParamDescriptor {
     return {
       id: 0,
       label: track.name ?? `Track ${t + 1}`,
       unit: "×",
       kind: "fader",
-      min: 0,
-      max: 4,
-      default: 1,
+      ...range,
     };
-  }
-
-  function formatPlayhead(samples: number): string {
-    const total = samples / DIGITAL_RATE_HZ;
-    const m = Math.floor(total / 60);
-    const s = Math.floor(total % 60);
-    const cs = Math.floor((total * 100) % 100);
-    return `${m}:${s.toString().padStart(2, "0")}.${cs.toString().padStart(2, "0")}`;
   }
 
   function play(): void {
@@ -107,7 +88,8 @@
   }
 </script>
 
-{#if daw}
+{#if daw && props.recorder && timeline}
+  {@const trackLevel = props.recorder.trackLevel}
   <div class="mixer">
     <section class="transport">
       <div class="buttons">
@@ -143,7 +125,7 @@
           title="Stop">⏹</button
         >
       </div>
-      <span class="playhead" class:live={rolling}>{formatPlayhead(transport?.playhead ?? 0)}</span>
+      <span class="playhead" class:live={rolling}>{timeline.playheadText}</span>
       <span class="state">{recording ? "recording" : rolling ? "playing" : "stopped"}</span>
     </section>
 
@@ -168,8 +150,8 @@
       </div>
       <div class="arrange">
         <div class="ruler">
-          {#each rulerSecs as sec (sec)}
-            <span class="tick" style={`left:${secPct(sec)}%`}>{sec}s</span>
+          {#each timeline.ticks as { sec, pct } (sec)}
+            <span class="tick" style={`left:${pct}%`}>{sec}s</span>
           {/each}
         </div>
         <div class="lanes">
@@ -178,13 +160,17 @@
             <div class="lane" class:armed={track.armed}>
               <span class="lane-index">{t + 1}</span>
               {#if wf && wf.samples > 0}
-                <div class="clip" style={`width:${(wf.samples / timelineSamples) * 100}%`}>
+                <div class="clip" style={`width:${(wf.samples / timeline.samples) * 100}%`}>
                   <Waveform peaks={wf.peaks} />
                 </div>
               {/if}
             </div>
           {/each}
-          <div class="playhead-line" class:live={rolling} style={`left:${playheadPct}%`}></div>
+          <div
+            class="playhead-line"
+            class:live={rolling}
+            style={`left:${(playhead / timeline.samples) * 100}%`}
+          ></div>
         </div>
       </div>
     </section>
@@ -228,7 +214,7 @@
 
             <div class="fader-meter">
               <Fader
-                param={levelParam(t, track)}
+                param={levelParam(t, track, trackLevel)}
                 value={track.level}
                 onChange={(v) => daw?.setTrackLevel(t, v)}
                 size={110}
@@ -245,7 +231,7 @@
     <section>
       <span class="section-title">Routing</span>
       <p class="hint">Track → return bus routes — how each track folds into the monitor returns.</p>
-      <RoutingGrid params={props.params} />
+      {#if props.matrix}<RoutingGrid params={props.params} matrix={props.matrix} />{/if}
     </section>
 
     {#if sendPeaks.length > 0 || returnPeaks.length > 0}

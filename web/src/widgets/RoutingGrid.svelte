@@ -1,11 +1,10 @@
 <script lang="ts">
   // A data-driven **crosspoint routing list** — the shared mixer widget for any device with a routing
-  // `Matrix` (the 8i6's Focusrite Control mixer; the computer's DAW loopback). It derives its structure
-  // from the crosspoint params — those whose label reads "input → output" (authored by the Rust catalog
-  // via `GridSpec`): each crosspoint's exposed param id is a gain (0 = not routed, up to +12 dB), and a
-  // route "exists" precisely when its gain is above zero. Deriving the routes/ids from the labels keeps it
-  // robust to id shifts — the structure comes from the data, not hard-coded positions — so the guardrail
-  // covers the cells by those same labels (they aren't literal ids in any surface's source).
+  // `Matrix` (the 8i6's Focusrite Control mixer; the computer's DAW loopback). Its structure is
+  // the descriptor's: the params that carry a `crosspoint` are the cells, and `matrix` names the lanes
+  // they join. Each cell's param is a gain (0 = not routed, up to +12 dB), and a route "exists" precisely
+  // when its gain is above zero. No id is hard-coded, so it is robust to id shifts, and the guardrail
+  // counts the crosspoint params as covered (they aren't literal ids in any surface's source).
   //
   // Rather than a full N×M wall of knobs (the 8i6 matrix alone is 14×14 = 196 crosspoints, nearly all
   // idle), it shows **only the live routes** as a compact list — one row per active crosspoint (`input →
@@ -16,15 +15,18 @@
   // It renders nothing but the list and expects an ambient `DeviceHandle` in context (its inner
   // `Control`s bind through it, and it reads/sets crosspoint gains through it), so it must be used inside
   // a surface that publishes one (`Chassis`, or a focus surface calling `setDeviceHandle`).
-  import type { ParamDescriptor } from "../catalog";
+  import type { MatrixDescriptor, ParamDescriptor } from "../catalog";
   import { getDeviceHandle } from "../device-handle";
+  import { type MatrixCell, matrixCells } from "../routing";
   import Control from "./Control.svelte";
 
   interface Props {
-    /** The device's exposed params; the crosspoints are those whose label contains "→". */
+    /** The device's exposed params; the cells are those carrying a `crosspoint`. */
     params: ParamDescriptor[];
+    /** The matrix's lane names. */
+    matrix: MatrixDescriptor;
   }
-  let { params = [] }: Props = $props();
+  let { params, matrix }: Props = $props();
 
   const handle = getDeviceHandle();
 
@@ -33,65 +35,49 @@
   // Adding a route brings its crosspoint to unity gain (0 dB) — pass-through, the sensible default level.
   const UNITY = 1.0;
 
-  interface Crosspoint {
-    id: number;
-    input: string;
-    output: string;
-  }
-  const crosspoints = $derived<Crosspoint[]>(
-    params
-      .filter((p) => p.label.includes("→"))
-      .map((p) => {
-        const [input, output] = p.label.split("→").map((s) => s.trim());
-        return { id: p.id, input, output };
-      }),
-  );
-  // The full input/output vocabulary (first-seen order) — what the add-route picker offers.
-  const allInputs = $derived([...new Set(crosspoints.map((c) => c.input))]);
-  const allOutputs = $derived([...new Set(crosspoints.map((c) => c.output))]);
-
-  const cell = (input: string, output: string): Crosspoint | undefined =>
-    crosspoints.find((c) => c.input === input && c.output === output);
+  const cells = $derived(matrixCells(params));
+  const inputName = (c: MatrixCell): string => matrix.inputs[c.input];
+  const outputName = (c: MatrixCell): string => matrix.outputs[c.output];
 
   // The live routes, in crosspoint order (input-major). Reading gains through the handle keeps this
   // reactive to routing edits — a route appears/disappears as its gain crosses zero.
-  const routes = $derived(crosspoints.filter((c) => handle.value(c.id) > EPS));
+  const routes = $derived(cells.filter((c) => handle.value(c.id) > EPS));
 
-  // Add-route picker selection; kept valid against the (possibly shifting) vocabulary.
-  let pickInput = $state("");
-  let pickOutput = $state("");
+  // Add-route picker selection, as lane indices; kept valid against a matrix that may shrink.
+  let pickInput = $state(0);
+  let pickOutput = $state(0);
   $effect(() => {
-    if (!allInputs.includes(pickInput)) pickInput = allInputs[0] ?? "";
+    if (pickInput >= matrix.inputs.length) pickInput = 0;
   });
   $effect(() => {
-    if (!allOutputs.includes(pickOutput)) pickOutput = allOutputs[0] ?? "";
+    if (pickOutput >= matrix.outputs.length) pickOutput = 0;
   });
+  const picked = $derived(cells.find((c) => c.input === pickInput && c.output === pickOutput));
 
-  function addRoute(input: string, output: string): void {
-    const c = cell(input, output);
-    if (c) handle.set(c.id, UNITY);
+  function addRoute(): void {
+    if (picked) handle.set(picked.id, UNITY);
   }
-  function removeRoute(c: Crosspoint): void {
+  function removeRoute(c: MatrixCell): void {
     handle.set(c.id, 0);
   }
 </script>
 
-{#if crosspoints.length > 0}
+{#if cells.length > 0}
   {#if routes.length > 0}
     <ul class="routes">
       {#each routes as c (c.id)}
         <li class="route">
           <span class="ends">
-            <span class="end input">{c.input}</span>
+            <span class="end input">{inputName(c)}</span>
             <span class="arrow">→</span>
-            <span class="end output">{c.output}</span>
+            <span class="end output">{outputName(c)}</span>
           </span>
           <Control id={c.id} cap="dark" size={20} />
           <button
             type="button"
             class="remove"
-            title={`Remove ${c.input} → ${c.output}`}
-            aria-label={`Remove route ${c.input} → ${c.output}`}
+            title={`Remove ${inputName(c)} → ${outputName(c)}`}
+            aria-label={`Remove route ${inputName(c)} → ${outputName(c)}`}
             onclick={() => removeRoute(c)}>×</button
           >
         </li>
@@ -106,8 +92,8 @@
     <label>
       <span>In</span>
       <select bind:value={pickInput}>
-        {#each allInputs as inp (inp)}
-          <option value={inp}>{inp}</option>
+        {#each matrix.inputs as name, i (i)}
+          <option value={i}>{name}</option>
         {/each}
       </select>
     </label>
@@ -115,17 +101,12 @@
     <label>
       <span>Out</span>
       <select bind:value={pickOutput}>
-        {#each allOutputs as out (out)}
-          <option value={out}>{out}</option>
+        {#each matrix.outputs as name, i (i)}
+          <option value={i}>{name}</option>
         {/each}
       </select>
     </label>
-    <button
-      type="button"
-      class="add"
-      disabled={!pickInput || !pickOutput}
-      onclick={() => addRoute(pickInput, pickOutput)}>Add route</button
-    >
+    <button type="button" class="add" disabled={!picked} onclick={addRoute}>Add route</button>
   </div>
 {/if}
 

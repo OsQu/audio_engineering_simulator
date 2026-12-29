@@ -38,10 +38,12 @@ pub(super) const DIGITAL_METER: CatalogEntry = CatalogEntry {
         ReadoutUi {
             label: "Peak",
             unit: "dBFS",
+            full_scale: None,
         },
         ReadoutUi {
             label: "RMS",
             unit: "dBFS",
+            full_scale: None,
         },
     ]),
     configs: &[],

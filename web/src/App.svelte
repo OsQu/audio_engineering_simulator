@@ -1012,6 +1012,8 @@
                   ports={desc.ports}
                   readouts={desc.readouts}
                   configs={desc.configs}
+                  matrix={desc.matrix}
+                  recorder={desc.recorder}
                   flipped={effectiveFacing(scene, device.id) === "back"}
                   valueFor={(id) => session.paramValue(device.id, desc, id)}
                   readingFor={(id) => session.readingFor(device.id, id)}
@@ -1062,6 +1064,8 @@
             ports={desc.ports}
             readouts={desc.readouts}
             configs={desc.configs}
+            matrix={desc.matrix}
+            recorder={desc.recorder}
             valueFor={(id) => session.paramValue(device.id, desc, id)}
             readingFor={(id) => session.readingFor(device.id, id)}
             onParam={(p, v) => session.onParamInput(device.id, p, v)}

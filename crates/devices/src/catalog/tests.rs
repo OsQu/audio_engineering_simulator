@@ -3,10 +3,12 @@ use super::descriptor::{
 };
 use super::expand::{
     build_asset_node, build_expansion, describe, describe_device, describe_expansion, descriptors,
-    entry, instantiate, instantiate_with_assets,
+    entry, instantiate, instantiate_with_assets, matrix_of, node_readout_counts,
 };
 use super::guitar::{ELECTRIC_GUITAR_Z_OUT_OHMS, TIM_GM_6MB, gm_preset};
-use super::spec::{CatalogEntry, DeviceConfig, NodeFace, NodeSpec, PortUi, ReadoutSpec};
+use super::spec::{
+    CatalogEntry, DeviceConfig, NodeFace, NodeSpec, PortUi, ReadoutSpec, crosspoints,
+};
 use super::*;
 use crate::assets::{AssetBuildError, BuildContext, SoundFontBankLibrary};
 use crate::scene::ConfigSetting;
@@ -75,6 +77,7 @@ fn soundfont_face(_config: &DeviceConfig) -> NodeFace {
         outputs: engine::SoundFontSource::output_face().to_vec(),
         params: Vec::new(),
         readouts: Vec::new(),
+        daw: None,
     }
 }
 
@@ -246,23 +249,9 @@ fn guitar_catalog_entries_pin_their_faces_presets_and_fresh_voice_state() {
 fn catalog_aligns_with_exposed_face() {
     for entry in CATALOG {
         let face = describe_expansion(entry, &DeviceConfig::EMPTY);
-        // Generated labels size to the built face, so materialize the grid with the same counts
-        // `describe` uses: columns = exposed return lanes, rows = the matrix's own crosspoints over
-        // the columns (so a crossbar whose inputs exceed the input ports still aligns). `Named`
-        // axes ignore the counts and self-size, so this still checks the 8i6's hand-named 14×14.
-        let m_out: usize = face.outputs.iter().map(|p| usize::from(p.channels)).sum();
-        let grid_crosspoints = face
-            .params
-            .len()
-            .saturating_sub(entry.params.len())
-            .saturating_sub(entry.param_groups.len());
-        let grid_rows = grid_crosspoints.checked_div(m_out).unwrap_or(0);
         // The exposed param face is the ungrouped UIs ++ the generated matrix crosspoints ++ one
-        // entry per group.
-        let grid = entry
-            .param_grid
-            .as_ref()
-            .map_or(0, |g| g.labels(grid_rows, m_out).len());
+        // entry per group. `Named` axes size themselves, so this checks the 8i6's hand-named 14×14.
+        let grid = matrix_of(entry, &face).map_or(0, |m| crosspoints(&m).len());
         assert_eq!(
             entry.params.len() + grid + entry.param_groups.len(),
             face.params.len(),
@@ -281,20 +270,8 @@ fn catalog_aligns_with_exposed_face() {
             "{} outputs",
             entry.type_id
         );
-        // Per-metering-node readout counts, in node order (mirrors `describe`).
-        let mut node_readout_counts: Vec<usize> = Vec::new();
-        let mut last_node: Option<usize> = None;
-        for r in &face.readouts {
-            if last_node != Some(r.node) {
-                node_readout_counts.push(0);
-                last_node = Some(r.node);
-            }
-            if let Some(c) = node_readout_counts.last_mut() {
-                *c += 1;
-            }
-        }
         assert_eq!(
-            entry.readouts.label(&node_readout_counts).len(),
+            entry.readouts.describe(&node_readout_counts(&face)).len(),
             face.readouts.len(),
             "{} readouts",
             entry.type_id
@@ -1079,4 +1056,39 @@ fn form_factor_serializes_as_tagged_camel_case() {
     assert!(json.contains("rackUnits"));
     assert!(json.contains(r#""kind":"desktop""#));
     assert!(json.contains("widthMm"));
+}
+
+/// The 8i6's input-peak readouts publish where the converter behind them clips. Its ADs reach full
+/// scale at 1 V peak: 20·log10(1 / 0.774597) = +2.218 dBu. The averaging VU readings carry no such
+/// point.
+#[test]
+fn scarlett_input_peaks_publish_the_converters_full_scale() {
+    let dev = describe_device("scarlett_8i6", &DeviceConfig::EMPTY).expect("in the catalog");
+    let full_scales: Vec<Option<f32>> = dev.readouts.iter().map(|r| r.full_scale_dbu).collect();
+    let [None, Some(in1), None, Some(in2)] = full_scales[..] else {
+        panic!("only the two peak readouts carry a full scale, got {full_scales:?}");
+    };
+    assert!((in1 - 2.218).abs() < 1e-3, "got {in1}");
+    assert!((in2 - 2.218).abs() < 1e-3, "got {in2}");
+}
+
+/// Every device with a routing matrix names each crosspoint's cell, row-major, and only those params
+/// carry one.
+#[test]
+fn crosspoints_cover_the_matrix_row_major() {
+    for dev in descriptors() {
+        let cells: Vec<(u32, u32)> = dev
+            .params
+            .iter()
+            .filter_map(|p| p.crosspoint.map(|c| (c.input, c.output)))
+            .collect();
+        let (rows, columns) = dev
+            .matrix
+            .as_ref()
+            .map_or((0, 0), |m| (m.inputs.len() as u32, m.outputs.len() as u32));
+        let expected: Vec<(u32, u32)> = (0..rows)
+            .flat_map(|i| (0..columns).map(move |o| (i, o)))
+            .collect();
+        assert_eq!(cells, expected, "{}", dev.type_id);
+    }
 }

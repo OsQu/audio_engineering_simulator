@@ -12,8 +12,7 @@ import { rustDescriptor } from "./fixtures/engine-contract";
 //
 // A param may be placed on the in-world faceplate *or* on the device's focus surface, so coverage is
 // checked over both. Crosspoint params aren't literal in any source: a surface that embeds
-// `RoutingGrid` places all of them, because the grid derives its cells from the params whose label
-// reads "input → output".
+// `RoutingGrid` places all of them, because the grid's cells are the params that carry a crosspoint.
 
 /** Param ids a source places via Control with a **literal** id. */
 function literalParamIds(src: string): number[] {
@@ -62,7 +61,7 @@ function surfacesOf(typeId: string): string[] {
 }
 
 const uniqSorted = <T>(items: T[]): T[] => [...new Set(items)].sort();
-const isCrosspoint = (p: ParamDescriptor): boolean => p.label.includes("→");
+const isCrosspoint = (p: ParamDescriptor): boolean => p.crosspoint !== undefined;
 const inputs = (d: DeviceDescriptor) => d.ports.filter((p) => p.direction === "input");
 const outputs = (d: DeviceDescriptor) => d.ports.filter((p) => p.direction === "output");
 

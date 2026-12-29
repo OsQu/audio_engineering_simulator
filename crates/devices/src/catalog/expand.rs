@@ -3,14 +3,16 @@
 
 use super::CATALOG;
 use super::descriptor::{
-    ConfigDescriptor, ConfigOption, DeviceDescriptor, ParamDescriptor, ParamKind, ParamTaper,
-    PortDescriptor, PortDirection, ReadoutDescriptor,
+    ConfigDescriptor, ConfigOption, Crosspoint, DeviceDescriptor, LevelRange, MatrixDescriptor,
+    ParamDescriptor, ParamKind, ParamTaper, PortDescriptor, PortDirection, RecorderDescriptor,
 };
 #[cfg(test)]
 use super::spec::AssetNodeBuilder;
-use super::spec::{CatalogEntry, DeviceConfig, NodeFace, NodeSpec};
+use super::spec::{
+    CatalogEntry, DeviceConfig, NodeFace, NodeSpec, ParamGroup, ParamUi, crosspoints,
+};
 use crate::assets::{AssetBuildError, BuildContext};
-use engine::{Domain, Graph, Node, NodeId, ParamId, ReadoutId};
+use engine::{DawFace, Domain, Graph, Node, NodeId, ParamId, ReadoutId};
 
 /// Build an asset-backed node with the explicit context supplied by patch assembly.
 ///
@@ -61,7 +63,7 @@ pub(super) struct ExposedPort {
 
 /// One exposed param: the `(node index, ParamId)` target(s) it drives, plus the decl's range/default
 /// (engine truth, copied so the descriptor needn't re-introspect). An ungrouped param has exactly one
-/// target; a [`ParamGroup`](super::spec::ParamGroup) has N (all carrying the same decl, so one range/default describes them).
+/// target; a [`ParamGroup`] has N (all carrying the same decl, so one range/default describes them).
 pub(super) struct ExposedParam {
     pub(super) targets: Vec<(usize, ParamId)>,
     pub(super) min: f32,
@@ -90,6 +92,8 @@ pub(super) struct FaceExpansion {
     pub(super) outputs: Vec<ExposedPort>,
     pub(super) params: Vec<ExposedParam>,
     pub(super) readouts: Vec<ExposedReadout>,
+    /// The DAW facts of the device's recorder node, if it has one.
+    pub(super) daw: Option<DawFace>,
 }
 
 /// The catalog entry for `type_id`, or `None` if unknown.
@@ -159,38 +163,44 @@ pub(super) fn expose(entry: &CatalogEntry, nodes: &[NodeFace]) -> FaceExpansion 
         }
     }
 
-    // Append one exposed param per group, after the ungrouped walk, in declaration order. Its
-    // range/default derive from the group's first target's decl — every target must carry an
-    // identical decl (`catalog_group_targets_carry_identical_decls` proves it), so any target agrees.
-    for group in entry.param_groups {
-        let (ni, id) = group.targets[0];
-        let decl = nodes[ni]
-            .params
-            .iter()
-            .find(|d| d.id == id)
-            .expect("a param group targets a param its node declares");
-        params.push(ExposedParam {
-            targets: group.targets.to_vec(),
-            min: decl.min,
-            max: decl.max,
-            default: decl.default,
-        });
-    }
+    // One exposed param per group, after the ungrouped walk, in declaration order.
+    params.extend(entry.param_groups.iter().map(|g| expose_group(g, nodes)));
 
     FaceExpansion {
         inputs,
         outputs,
         params,
         readouts,
+        daw: nodes.iter().find_map(|node| node.daw),
     }
 }
 
-pub(super) fn node_face(node: &dyn Node) -> NodeFace {
+/// The one exposed param a group presents. Its range/default derive from the group's first target's
+/// decl — every target must carry an identical decl (`catalog_group_targets_carry_identical_decls`
+/// proves it), so any target agrees.
+fn expose_group(group: &ParamGroup, nodes: &[NodeFace]) -> ExposedParam {
+    let (ni, id) = group.targets[0];
+    let decl = nodes[ni]
+        .params
+        .iter()
+        .find(|d| d.id == id)
+        .expect("a param group targets a param its node declares");
+    ExposedParam {
+        targets: group.targets.to_vec(),
+        min: decl.min,
+        max: decl.max,
+        default: decl.default,
+    }
+}
+
+/// `node`'s declared face. Takes it mutably only because [`Node::daw`] hands out a control surface.
+pub(super) fn node_face(node: &mut dyn Node) -> NodeFace {
     NodeFace {
         inputs: node.inputs().to_vec(),
         outputs: node.outputs().to_vec(),
         params: node.params().to_vec(),
         readouts: node.readouts().to_vec(),
+        daw: node.daw().map(|daw| daw.face()),
     }
 }
 
@@ -199,7 +209,7 @@ pub(super) fn describe_expansion(entry: &CatalogEntry, config: &DeviceConfig) ->
         .nodes
         .iter()
         .map(|spec| match spec {
-            NodeSpec::Plain(build) => node_face(&*build(config)),
+            NodeSpec::Plain(build) => node_face(&mut *build(config)),
             NodeSpec::Asset { face, .. } => face(config),
         })
         .collect();
@@ -211,7 +221,7 @@ pub(super) fn build_expansion(
     config: &DeviceConfig,
     context: &BuildContext,
 ) -> Result<Expansion, AssetBuildError> {
-    let nodes: Vec<Box<dyn Node>> = entry
+    let mut nodes: Vec<Box<dyn Node>> = entry
         .nodes
         .iter()
         .map(|spec| match spec {
@@ -219,7 +229,10 @@ pub(super) fn build_expansion(
             NodeSpec::Asset { build, .. } => build(config, context),
         })
         .collect::<Result<_, _>>()?;
-    let faces: Vec<NodeFace> = nodes.iter().map(|node| node_face(&**node)).collect();
+    let faces: Vec<NodeFace> = nodes
+        .iter_mut()
+        .map(|node| node_face(&mut **node))
+        .collect();
     Ok(Expansion {
         face: expose(entry, &faces),
         nodes,
@@ -340,68 +353,108 @@ pub(super) fn describe(entry: &CatalogEntry, config: &DeviceConfig) -> DeviceDes
     describe_face(entry, &describe_expansion(entry, config))
 }
 
-/// Build one descriptor from an already-computed exposed face: numeric param fields + port domains
-/// from the face, labels from the entry.
-fn describe_face(entry: &CatalogEntry, face: &FaceExpansion) -> DeviceDescriptor {
-    // The grid's column (return) count — the summed exposed output lanes.
-    let m_out = face.outputs.iter().map(|o| usize::from(o.channels)).sum();
+/// The authored half of one param's descriptor; the exposed face supplies the numbers.
+struct ParamText {
+    label: String,
+    unit: String,
+    kind: ParamKind,
+    taper: ParamTaper,
+    crosspoint: Option<Crosspoint>,
+}
 
-    // Params, exposed (position) order — the id is the position, matching how the host addresses a
-    // param (`BuiltScene::param(device, id)` indexes the exposed handle vec), not the node-local
-    // `ParamId`. For a multi-node device the two differ: `channel_strip`'s stages both expose
-    // `ParamId` 0/1, so node-local ids would collide at `[0,1,0,1]` and misaddress the second stage.
-    // The UI list is, in the same order `expand` lays out the exposed face (ungrouped in node order,
-    // then groups): the hand-authored ungrouped labels, then the **generated matrix crosspoints** (the
-    // matrix is the last param-contributing node, so its params trail the ungrouped face), then the
-    // group labels. Each entry is `(label, unit, kind)`.
-    let mut param_ui: Vec<(String, String, ParamKind, ParamTaper)> = entry
+impl From<&ParamUi> for ParamText {
+    fn from(ui: &ParamUi) -> Self {
+        Self {
+            label: ui.label.to_owned(),
+            unit: ui.unit.to_owned(),
+            kind: ui.kind,
+            taper: ui.taper,
+            crosspoint: None,
+        }
+    }
+}
+
+/// The axes of `entry`'s routing matrix as built in `face`, or `None` for a device without one.
+///
+/// The columns are the matrix outputs (the exposed output lanes); the rows are the matrix *inputs*,
+/// which for a crossbar mixer exceed the device's input ports (it folds in track playbacks as well as
+/// the live sends). So the rows are sized from the matrix's own crosspoint count — the trailing
+/// ungrouped params — over the columns, not from the input face. ([`GridAxis::Named`] ignores these
+/// counts, so the 8i6's hand-named 14×14 is unaffected.)
+///
+/// [`GridAxis::Named`]: super::spec::GridAxis::Named
+pub(super) fn matrix_of(entry: &CatalogEntry, face: &FaceExpansion) -> Option<MatrixDescriptor> {
+    let grid = entry.param_grid.as_ref()?;
+    let columns = face.outputs.iter().map(|o| usize::from(o.channels)).sum();
+    let cells = face
         .params
-        .iter()
-        .map(|ui| (ui.label.to_owned(), ui.unit.to_owned(), ui.kind, ui.taper))
-        .collect();
-    if let Some(grid) = &entry.param_grid {
-        // The grid's columns are the matrix outputs (the return lanes, `m_out`); its rows are the
-        // matrix *inputs*, which for a crossbar mixer exceed the device's input ports (it folds in
-        // track playbacks as well as the live sends). So size the rows from the matrix's own
-        // crosspoint count — the trailing ungrouped params — over `m_out`, not from the input face.
-        // (`GridAxis::Named` ignores these counts, so the 8i6's hand-named 14×14 is unaffected.)
-        let grid_crosspoints = face
-            .params
-            .len()
-            .saturating_sub(entry.params.len())
-            .saturating_sub(entry.param_groups.len());
-        let grid_rows = grid_crosspoints.checked_div(m_out).unwrap_or(0);
+        .len()
+        .saturating_sub(entry.params.len())
+        .saturating_sub(entry.param_groups.len());
+    Some(grid.matrix(cells.checked_div(columns).unwrap_or(0), columns))
+}
+
+/// The number of exposed readouts each **metering node** contributes, in node order (readouts are
+/// already grouped by node) — what sizes a per-node meter bank.
+pub(super) fn node_readout_counts(face: &FaceExpansion) -> Vec<usize> {
+    face.readouts
+        .chunk_by(|a, b| a.node == b.node)
+        .map(<[_]>::len)
+        .collect()
+}
+
+/// The param descriptors, in exposed (position) order — the id is the position, matching how the host
+/// addresses a param (`BuiltScene::param(device, id)` indexes the exposed handle vec), not the
+/// node-local `ParamId`. For a multi-node device the two differ: `channel_strip`'s stages both expose
+/// `ParamId` 0/1, so node-local ids would collide at `[0,1,0,1]` and misaddress the second stage.
+///
+/// The authored list follows the order [`expose`] lays out the face: the hand-authored ungrouped
+/// params, then the **generated matrix crosspoints** (the matrix is the last param-contributing node,
+/// so its params trail the ungrouped face), then the groups.
+fn describe_params(
+    entry: &CatalogEntry,
+    face: &FaceExpansion,
+    matrix: Option<&MatrixDescriptor>,
+) -> Vec<ParamDescriptor> {
+    let mut authored: Vec<ParamText> = entry.params.iter().map(ParamText::from).collect();
+    if let (Some(grid), Some(matrix)) = (&entry.param_grid, matrix) {
         // Crosspoints are routing/mixer sends (0 = mute, small makeup range) — always linear.
-        param_ui.extend(
-            grid.labels(grid_rows, m_out)
+        authored.extend(
+            crosspoints(matrix)
                 .into_iter()
-                .map(|label| (label, grid.unit.to_owned(), grid.kind, ParamTaper::Linear)),
+                .map(|(label, cell)| ParamText {
+                    label,
+                    unit: grid.unit.to_owned(),
+                    kind: grid.kind,
+                    taper: ParamTaper::Linear,
+                    crosspoint: Some(cell),
+                }),
         );
     }
-    param_ui.extend(entry.param_groups.iter().map(|g| {
-        (
-            g.ui.label.to_owned(),
-            g.ui.unit.to_owned(),
-            g.ui.kind,
-            g.ui.taper,
-        )
-    }));
-    let params = face
-        .params
+    authored.extend(entry.param_groups.iter().map(|g| ParamText::from(&g.ui)));
+    face.params
         .iter()
-        .zip(param_ui)
+        .zip(authored)
         .enumerate()
-        .map(|(i, (p, (label, unit, kind, taper)))| ParamDescriptor {
+        .map(|(i, (p, text))| ParamDescriptor {
             id: i as u32,
-            label,
-            unit,
-            kind,
-            taper,
+            label: text.label,
+            unit: text.unit,
+            kind: text.kind,
+            taper: text.taper,
             min: p.min,
             max: p.max,
             default: p.default,
+            crosspoint: text.crosspoint,
         })
-        .collect();
+        .collect()
+}
+
+/// Build one descriptor from an already-computed exposed face: numeric param fields, port domains and
+/// recorder facts from the face, labels from the entry.
+fn describe_face(entry: &CatalogEntry, face: &FaceExpansion) -> DeviceDescriptor {
+    let matrix = matrix_of(entry, face);
+    let params = describe_params(entry, face, matrix.as_ref());
 
     let inputs = face
         .inputs
@@ -447,32 +500,7 @@ fn describe_face(entry: &CatalogEntry, face: &FaceExpansion) -> DeviceDescriptor
         });
     let ports = inputs.chain(outputs).collect();
 
-    // Readouts, exposed (position) order — the id is the position, matching how the host addresses a
-    // reading (`BuiltScene::readout(device, id)`), not the node-local `ReadoutId`.
-    // Per-metering-node readout counts, in node order (readouts are already grouped by node) — a
-    // `PerNode` bank pairs with the node at its position and sizes itself from this count.
-    let mut node_readout_counts: Vec<usize> = Vec::new();
-    let mut last_node: Option<usize> = None;
-    for r in &face.readouts {
-        if last_node != Some(r.node) {
-            node_readout_counts.push(0);
-            last_node = Some(r.node);
-        }
-        if let Some(c) = node_readout_counts.last_mut() {
-            *c += 1;
-        }
-    }
-    let readouts = face
-        .readouts
-        .iter()
-        .zip(entry.readouts.label(&node_readout_counts))
-        .enumerate()
-        .map(|(i, (_, (label, unit)))| ReadoutDescriptor {
-            id: i as u32,
-            label,
-            unit,
-        })
-        .collect();
+    let readouts = entry.readouts.describe(&node_readout_counts(face));
 
     // Structural config toggles, straight from the entry (hand-authored; no engine truth to derive).
     let configs = entry
@@ -502,6 +530,15 @@ fn describe_face(entry: &CatalogEntry, face: &FaceExpansion) -> DeviceDescriptor
         ports,
         readouts,
         configs,
+        matrix,
+        recorder: face.daw.map(|daw| RecorderDescriptor {
+            sample_rate_hz: daw.rate.as_hz(),
+            track_level: LevelRange {
+                min: daw.track_level_min,
+                max: daw.track_level_max,
+                default: daw.track_level_default,
+            },
+        }),
     }
 }
 

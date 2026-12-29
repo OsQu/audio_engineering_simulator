@@ -26,6 +26,49 @@ pub struct DeviceDescriptor {
     /// The device's **structural** config toggles (e.g. a preamp's INST/hi-Z), which the UI renders
     /// and whose change triggers a rebuild. Empty for a device with no structural options.
     pub configs: Vec<ConfigDescriptor>,
+    /// The device's routing matrix, whose crosspoints are the params that carry a
+    /// [`crosspoint`](ParamDescriptor::crosspoint). Omitted for a device without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matrix: Option<MatrixDescriptor>,
+    /// The device's multitrack recorder. Omitted for a device that isn't a DAW.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorder: Option<RecorderDescriptor>,
+}
+
+/// A routing matrix's axes: one display name per input and per output, in matrix order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatrixDescriptor {
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+/// The matrix cell a param is the gain of, as indices into the [`MatrixDescriptor`]'s axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Crosspoint {
+    pub input: u32,
+    pub output: u32,
+}
+
+/// What a DAW's recorder runs at (engine truth, from the recorder node). Its track faders are driven
+/// over the DAW control seam rather than as params, so their range is published here.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecorderDescriptor {
+    /// The device's own digital rate — what the playhead and take lengths count in.
+    pub sample_rate_hz: f64,
+    /// Range of a track's fader.
+    pub track_level: LevelRange,
+}
+
+/// The range of a linear gain, and the value it starts at.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelRange {
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
 }
 
 /// One structural config option: its key, a UI label, the control kind, and the default value the
@@ -105,6 +148,9 @@ pub struct ParamDescriptor {
     pub max: f32,
     /// Default / construction value (from the node's `ParamDecl`).
     pub default: f32,
+    /// The routing-matrix cell this param is the gain of. Omitted for any other param.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crosspoint: Option<Crosspoint>,
 }
 
 /// One port: direction + carrier domain (engine truth) + a UI label and connector kind.
@@ -156,6 +202,43 @@ pub struct ReadoutDescriptor {
     pub label: String,
     /// Unit string for the reading (e.g. "VU", "dBu", "dBFS").
     pub unit: String,
+    /// Which lane of which meter bank this reads. Omitted for a reading outside a per-lane bank.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meter: Option<MeterPoint>,
+    /// For a dBu reading taken ahead of an AD converter: the reading at which that converter reaches
+    /// full scale (0 dBFS). Omitted for every other reading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_scale_dbu: Option<f32>,
+}
+
+/// A readout's place in a device's per-lane metering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeterPoint {
+    pub group: MeterGroup,
+    /// Zero-based lane within the group.
+    pub lane: u32,
+    pub measure: MeterMeasure,
+}
+
+/// The set of lanes a meter bank measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MeterGroup {
+    /// The lanes a DAW receives from its interface.
+    Send,
+    /// A DAW's tracks, after their faders.
+    Track,
+    /// The lanes a DAW plays back to its interface.
+    Return,
+}
+
+/// What a level meter measures of its lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MeterMeasure {
+    Peak,
+    Rms,
 }
 
 /// Suggested control widget for a param.

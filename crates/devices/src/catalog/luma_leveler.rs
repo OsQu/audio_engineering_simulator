@@ -55,10 +55,12 @@ pub(super) const LUMA_LEVELER: CatalogEntry = CatalogEntry {
         ReadoutUi {
             label: "Gain Reduction",
             unit: "dB",
+            full_scale: None,
         },
         ReadoutUi {
             label: "Output",
             unit: "dBu",
+            full_scale: None,
         },
     ]),
     configs: &[],

@@ -13,9 +13,11 @@
 import type { Component } from "svelte";
 import type {
   ConfigDescriptor,
+  MatrixDescriptor,
   ParamDescriptor,
   PortDescriptor,
   ReadoutDescriptor,
+  RecorderDescriptor,
 } from "./catalog";
 import type { TransportState } from "./engine";
 import { type FocusSurface, focusSurfaceOf } from "./focus";
@@ -72,6 +74,10 @@ export interface DeviceUiProps {
   ports: PortDescriptor[];
   readouts?: ReadoutDescriptor[];
   configs?: ConfigDescriptor[];
+  /** The device's routing-matrix axes, for a surface that draws its crosspoints. */
+  matrix?: MatrixDescriptor;
+  /** The device's recorder facts (rate, fader range), for a DAW's mixer. */
+  recorder?: RecorderDescriptor;
   /** Whether the back panel faces the operator. */
   flipped?: boolean;
   valueFor: (id: number) => number;

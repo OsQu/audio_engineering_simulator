@@ -78,6 +78,7 @@ pub(super) fn guitar_source_face(_config: &DeviceConfig) -> NodeFace {
         outputs: SoundFontSource::output_face().to_vec(),
         params: Vec::new(),
         readouts: Vec::new(),
+        daw: None,
     }
 }
 
