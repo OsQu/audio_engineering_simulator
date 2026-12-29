@@ -935,7 +935,7 @@ pub fn compile(
         let hum = cable
             .hum()
             .map(|(freq, amp)| HumGen::new(freq, amp, rate, &mut stream));
-        // Pickup: broadband Gaussian; the same (post-phase) stream clone on every conductor.
+        // Pickup: broadband Gaussian; the same (post-phase) stream clone on every driven conductor.
         let pickup_sigma = {
             let d = cable.pickup();
             (d != NoiseDensity::ZERO).then(|| d.per_sample_sigma(rate))
@@ -976,7 +976,7 @@ pub fn compile(
         // The source port's own lane count. On a matched edge it equals the destination's, so each
         // lane maps straight across. On the grounding edge (1-conductor source → 2-conductor input)
         // the extra cold leg has no source lane, so it reads the single source lane — harmless,
-        // since its transform's gain is 0 (it writes only its grounded 0 V + common-mode pickup).
+        // since its transform's gain is 0 (it writes only its grounded 0 V).
         let src_lanes = nodes[e.from_node.0].outputs()[e.from_port].lane_count();
         for (k, kind) in kinds.into_iter().enumerate() {
             dst.push(Step::Edge {
