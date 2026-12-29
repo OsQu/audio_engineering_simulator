@@ -771,6 +771,22 @@ export class SceneSession {
         this.#refreshAllWaveforms();
         this.status = "topology installed";
       },
+      ...this.#dawHandlers(),
+      onReady: (r, send) => {
+        this.catalog = r.catalog;
+        this.cables = r.cables;
+        this.losses = r.losses;
+        this.deviceDescriptors = r.deviceDescriptors;
+        this.latencyMs = r.signalPathLatencyMs;
+        if (this.#storage) this.#daw = new DawController(send, this.#storage);
+        this.engineReady(send);
+        this.#onReady?.(r, send);
+      },
+    };
+  }
+
+  #dawHandlers(): Partial<EngineHandlers> {
+    return {
       // DAW transport ticks: mirror per-device state for the UI and top up each playing ring.
       onTransports: (states) => {
         const map: Record<string, TransportState> = {};
@@ -792,16 +808,6 @@ export class SceneSession {
         void this.#daw
           ?.recordStopped(device, track, header)
           .then(() => this.#refreshWaveform(device, track));
-      },
-      onReady: (r, send) => {
-        this.catalog = r.catalog;
-        this.cables = r.cables;
-        this.losses = r.losses;
-        this.deviceDescriptors = r.deviceDescriptors;
-        this.latencyMs = r.signalPathLatencyMs;
-        if (this.#storage) this.#daw = new DawController(send, this.#storage);
-        this.engineReady(send);
-        this.#onReady?.(r, send);
       },
     };
   }
