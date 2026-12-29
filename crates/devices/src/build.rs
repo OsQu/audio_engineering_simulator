@@ -220,6 +220,16 @@ impl BuiltScene {
         }
     }
 
+    /// Start every param `patch` saves at its value. Unknown ids are skipped: a patch from another
+    /// version may name a param this build doesn't have.
+    fn apply_saved_params(&mut self, patch: &Patch) {
+        for device in &patch.devices {
+            for setting in &device.params {
+                self.reset_param(&device.id, setting.id, setting.value);
+            }
+        }
+    }
+
     /// Resolve `device` to its event input (for note-on/off), or `None` if it has none.
     #[must_use]
     pub fn event_input(&self, device: &str) -> Option<EventInputId> {
@@ -651,13 +661,8 @@ pub fn build_patch_with_assets(
         descriptors: descs,
     };
 
-    // 6. Start every saved param at its value. Unknown ids are skipped: a patch from another version
-    //    may name a param this build doesn't have.
-    for device in &patch.devices {
-        for setting in &device.params {
-            scene.reset_param(&device.id, setting.id, setting.value);
-        }
-    }
+    // 6. Start every saved param at its value.
+    scene.apply_saved_params(patch);
     Ok(scene)
 }
 
