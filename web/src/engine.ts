@@ -180,6 +180,9 @@ export interface EngineControl {
 /** Callbacks the host drives as the worklet reports back. */
 export interface EngineHandlers {
   onStatus: (message: string) => void;
+  /** The engine is unusable: it couldn't be built after its node was created, or its processor threw (the
+   *  browser never calls that processor again). Fired at most once; the caller disposes of it. */
+  onFailure?: (reason: string) => void;
   onHealth: (health: HealthMessage) => void;
   /** Output peak for the master meter (linear, ±1.0 = full scale). */
   onLevel: (peak: number) => void;
@@ -235,6 +238,12 @@ export function healthSummary(h: HealthMessage): string {
   );
 }
 
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`couldn't load ${url} (HTTP ${response.status})`);
+  return response.arrayBuffer();
+}
+
 /**
  * Bring the engine up in an AudioWorklet from `patch`, wiring the worklet's messages to `handlers`.
  * Resolves once the node is created (audio starts on `ready`); throws on setup failure so the caller
@@ -266,8 +275,8 @@ export async function startEngine(
     await audio.audioWorklet.addModule("/processor.js");
     handlers.onStatus("worklet module loaded — fetching wasm and SoundFont…");
     const [bytes, soundfont] = await Promise.all([
-      fetch("/wasm_bindings_bg.wasm").then((response) => response.arrayBuffer()),
-      fetch("/soundfonts/TimGM6mb.sf2").then((response) => response.arrayBuffer()),
+      fetchBytes("/wasm_bindings_bg.wasm"),
+      fetchBytes("/soundfonts/TimGM6mb.sf2"),
     ]);
 
     // Deliver the wasm bytes *and* the runnable patch at construction; the processor instantiates the
@@ -296,19 +305,29 @@ export async function startEngine(
         : msg,
     );
 
-  node.onprocessorerror = () => {
-    handlers.onStatus("processor error — the worklet crashed (see console)");
+  let isReady = false;
+  let failed = false;
+  const fail = (reason: string): void => {
+    if (failed) return;
+    failed = true;
+    handlers.onStatus(reason);
+    handlers.onFailure?.(reason);
+  };
+
+  node.onprocessorerror = (e) => {
+    fail(e.message || "the audio processor stopped (see the console)");
   };
   node.port.onmessage = (e: MessageEvent) => {
     const d = e.data;
     if (d?.type === "ready") {
       const ready = d as ReadyMessage;
       if (!protocolVersionsMatch(ready.topologyProtocolVersion, expectedTopologyProtocolVersion)) {
-        handlers.onStatus(
+        fail(
           `topology protocol mismatch: UI ${expectedTopologyProtocolVersion}, worklet ${ready.topologyProtocolVersion}`,
         );
         return;
       }
+      isReady = true;
       handlers.onStatus(latencySummary(audio, ready));
       handlers.onReady(ready, send);
     } else if (d?.type === "health") {
@@ -331,7 +350,9 @@ export async function startEngine(
       const m = d as RecordStoppedMessage;
       handlers.onRecordStopped?.(m.device, m.track, m.header);
     } else if (d?.type === "error") {
-      handlers.onStatus(`worklet error: ${d.message}`);
+      // Before `ready` this is the engine's construction failing; after it, one refused message.
+      if (isReady) handlers.onStatus(`worklet error: ${d.message}`);
+      else fail(d.message);
       console.error("worklet error:", d.message, "\n", d.stack);
     } else if (d?.type === "patchAccepted") {
       handlers.onPatchAccepted?.((d as PatchAcceptedMessage).requestId);
@@ -348,7 +369,9 @@ export async function startEngine(
       handlers.onTopologyInstalled?.((d as TopologyInstalledMessage).transaction);
     } else if (d?.type === "protocolMismatch") {
       const m = d as ProtocolMismatchMessage;
-      handlers.onStatus(`topology protocol mismatch: UI ${m.actual}, worklet ${m.expected}`);
+      const reason = `topology protocol mismatch: UI ${m.actual}, worklet ${m.expected}`;
+      if (isReady) handlers.onStatus(reason);
+      else fail(reason);
     } else if (d?.type === "deviceDescriptors") {
       handlers.onDeviceDescriptors?.((d as DeviceDescriptorMessage).deviceDescriptors);
     }

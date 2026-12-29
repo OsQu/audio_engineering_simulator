@@ -27,6 +27,11 @@ export class TestSceneSession extends SceneSession {
     this.status = `browser fixture: ${fixture.id}`;
   }
 
+  /** A rebuilt fake engine: it answers at once, under the current {@link engineMode}. */
+  protected override async bringUpEngine(): Promise<void> {
+    this.engineReady((msg) => this.#answer(msg));
+  }
+
   /** Accept the edit a `busy` engine left in flight. */
   finishPending(): void {
     const pending = this.#pending;

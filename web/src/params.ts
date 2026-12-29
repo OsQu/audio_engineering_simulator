@@ -73,13 +73,18 @@ export class HeldMoves {
     }
   }
 
-  // Send the value now shown for every moved param, then forget the moves. This covers the skipped ones
-  // too: their live message reached the new device under the same ids and has to be undone.
-  settle(sendFn: (msg: ControlMessage) => void, values: Record<string, number>): void {
+  // Send the value now shown for every moved param. This covers the skipped ones too: their live message
+  // reached the new device under the same ids and has to be undone.
+  sendTo(sendFn: (msg: ControlMessage) => void, values: Record<string, number>): void {
     for (const [k, { device, paramId }] of this.#moves) {
       const value = values[k];
       if (value !== undefined) sendFn({ type: "param", device, paramId, value });
     }
+  }
+
+  // Send the moves, then forget them: no edit is left that could overwrite them.
+  settle(sendFn: (msg: ControlMessage) => void, values: Record<string, number>): void {
+    this.sendTo(sendFn, values);
     this.clear();
   }
 }

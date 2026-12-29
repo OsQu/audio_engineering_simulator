@@ -14,10 +14,11 @@ import {
 } from "./catalog";
 import { DawController } from "./daw";
 import type { DawUi } from "./device-ui";
-import { busyReason, type EditFailure } from "./edit-notice";
+import { busyReason, type EditFailure, type EngineState } from "./edit-notice";
 import {
   type ControlMessage,
   type EngineControl,
+  type EngineHandlers,
   type HealthMessage,
   healthSummary,
   type NoteSink,
@@ -47,10 +48,12 @@ import {
   deadlineElapsed,
   dismissRejection,
   initialTopologyState,
+  invalidateGeneration,
   receive,
   recover,
   submit,
   type TopologyProposal,
+  type TopologyRequest,
   type TopologyState,
 } from "./topology-transaction";
 import { type TakeWaveform, takeWaveform } from "./waveform";
@@ -83,7 +86,8 @@ const MIDI_LOG_MAX = 32;
 /** Buckets in a take's waveform thumbnail — enough resolution for a channel-strip-width display. */
 const WAVEFORM_BUCKETS = 120;
 
-/** What a submitted edit came to. A timed-out edit reports nothing until it is recovered. */
+/** What a submitted edit came to. An unconfirmed edit (timed out, or in flight when the engine crashed)
+ *  reports nothing until the engine is rebuilt and answers it. */
 export type EditResult = { kind: "accepted" } | { kind: "rejected"; message: string };
 
 /** A structural edit as it rides the topology channel: replayed on acceptance, and again by a retry or
@@ -93,18 +97,26 @@ interface StructuralEdit {
   settled?: (result: EditResult) => void;
 }
 
+export type EngineReadyHook = (r: ReadyMessage, send: (msg: ControlMessage) => void) => void;
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
 export class SceneSession {
   // --- Engine lifecycle + status ------------------------------------------------------------------
   status = $state("idle");
   health = $state("");
   midiStatus = $state("MIDI: requesting access…");
-  started = $state(false);
+  engine = $state.raw<EngineState>({ kind: "off" });
+  // Whether an engine is up or coming up, so there is nothing to start.
+  started = $derived(this.engine.kind !== "off" && this.engine.kind !== "failed");
+  // An engine has been up, so the catalog and descriptors are here. Stays true across a crash: the views
+  // keep showing the scene while there is no engine (`send` is null then).
   ready = $state(false);
   // The fetched device catalog (arrives on `ready`) — controls render from it, not hardcoded ids.
   catalog = $state<DeviceDescriptor[]>([]);
   // Cable presets the picker offers for analog connections (fetched with the device catalog).
   cables = $state<CableType[]>([]);
-  // The control-message sink into the worklet, or null before the engine is up.
+  // The control-message sink into the worklet, or null while there is no engine to take messages.
   send = $state<((msg: ControlMessage) => void) | null>(null);
 
   // --- Live readout state (streamed from the worklet) ---------------------------------------------
@@ -131,8 +143,8 @@ export class SceneSession {
   // display + its playhead cursor. Refreshed after a take finishes recording and when a scene loads.
   // Display-only — a filesystem read the host draws, not audio.
   waveforms = $state<Record<string, TakeWaveform>>({});
-  // The OPFS storage worker client + the record/playback orchestrator. Created on engine `ready`
-  // (the orchestrator needs the worklet `send`); null before then.
+  // The OPFS storage worker client + the record/playback orchestrator, one set per engine. The
+  // orchestrator is created on engine `ready` (it needs the worklet `send`); null before then.
   #storage: StorageClient | null = null;
   #storageWorker: Worker | null = null;
   #daw: DawController | null = null;
@@ -144,7 +156,7 @@ export class SceneSession {
   // Live control-param values, keyed `device:paramId`, mirrored into the scene on change so they
   // persist on save. Re-seeded from the scene whenever it's (re)loaded / the engine hot-swaps.
   paramValues = $state<Record<string, number>>({});
-  // Knob moves made while the engine is coming up or a structural edit is in flight.
+  // Knob moves made while there is no engine or a structural edit is in flight.
   #heldMoves = new params.HeldMoves();
   // Notes currently sounding, for the keybed highlight — fed by every source (mouse, QWERTY, MIDI) so
   // the on-screen keys light up whichever way you play. Target selection stays view-side; `playNote`
@@ -164,14 +176,15 @@ export class SceneSession {
 
   // --- Monitor volume -----------------------------------------------------------------------------
   volume = $state(loadVolume());
-  #setVolume: ((gain: number) => void) | null = null;
-  // Resume the (suspended) AudioContext — must be called from a user gesture (see `resume`).
-  #resume: (() => Promise<void>) | null = null;
 
-  // --- Teardown -----------------------------------------------------------------------------------
-  // The running engine's teardown, the Web MIDI unbind, and whether the owning view has gone — a view
-  // root can unmount while `start()` is still bringing the engine up (see `dispose`).
-  #disposeEngine: (() => Promise<void>) | null = null;
+  // --- The running engine and teardown --------------------------------------------------------------
+  #control: EngineControl | null = null;
+  // Audio has been asked for (see `resume`), so an engine that comes up later must sound by itself.
+  #audible = false;
+  // The view's own share of bring-up, run for every engine built.
+  #onReady: EngineReadyHook | null = null;
+  // The Web MIDI unbind, and whether the owning view has gone — a view root can unmount while the engine
+  // is still coming up (see `dispose`).
   #unwireMidi: (() => void) | null = null;
   #disposed = false;
 
@@ -185,15 +198,17 @@ export class SceneSession {
 
   onVolume(v: number): void {
     this.volume = v;
-    this.#setVolume?.(v);
+    this.#control?.setVolume(v);
     localStorage.setItem(VOLUME_KEY, String(v));
   }
 
   // Resume the AudioContext so audio flows. `start()` leaves it suspended (the catalog still arrives) —
   // this must be called from a user gesture. The scene view calls it right after start (its start button
-  // is the gesture); the workbench calls it on the first interaction. A no-op before the engine is up.
+  // is the gesture); the workbench calls it on the first interaction. Remembered, so an engine still coming
+  // up, or rebuilt later, resumes too.
   async resume(): Promise<void> {
-    await this.#resume?.();
+    this.#audible = true;
+    await this.#control?.resume();
   }
 
   /** Request Web MIDI and route every input's notes to `onNote`. The session owns the binding so
@@ -216,17 +231,34 @@ export class SceneSession {
     this.#disposed = true;
     this.#unwireMidi?.();
     this.#unwireMidi = null;
-    if (this.#topologyDeadline) clearTimeout(this.#topologyDeadline);
-    this.#topologyDeadline = null;
+    this.#releaseEngine();
+    this.engine = { kind: "off" };
+    this.ready = false;
+  }
+
+  /** Let go of the current engine and everything built for it, and clear what only it could report. The
+   *  scene and its descriptors stay, and an edit it hadn't answered waits for the next engine. */
+  #releaseEngine(): void {
+    this.#clearTopologyDeadline();
+    const { outcome } = this.topology;
+    if (outcome.kind === "submitting") {
+      const { generation, id } = outcome.request;
+      const reply = { kind: "processor-failure", generation, id } as const;
+      this.topology = receive(this.topology, reply, Date.now());
+    }
     this.#daw?.stopPlayback();
     this.#daw = null;
     this.#storageWorker?.terminate();
     this.#storageWorker = null;
     this.#storage = null;
-    void this.#disposeEngine?.();
-    this.#disposeEngine = null;
+    void this.#control?.dispose();
+    this.#control = null;
     this.send = null;
-    this.ready = false;
+    this.level = 0;
+    this.readings = {};
+    this.transports = {};
+    this.heldNotes = [];
+    this.health = "";
   }
 
   // Route one note-on/off to an explicit target device: update the held set (for the highlight) and
@@ -285,7 +317,7 @@ export class SceneSession {
   ): boolean {
     const send = this.send;
     if (!send) {
-      this.reportFailure(label, "the engine isn't running yet");
+      this.reportFailure(label, "the audio engine isn't running");
       return false;
     }
     const candidate = structuredClone($state.snapshot(this.scene));
@@ -299,10 +331,18 @@ export class SceneSession {
       return false;
     }
     this.editFailure = null;
-    send({ type: "loadPatch", transaction: result.request, patch: candidate.patch });
-    this.status = `applying ${label}…`;
-    this.#armTopologyDeadline();
+    this.#submitPatch(send, result.request, candidate.patch);
     return true;
+  }
+
+  #submitPatch(
+    send: (msg: ControlMessage) => void,
+    transaction: TopologyRequest,
+    patch: Patch,
+  ): void {
+    send({ type: "loadPatch", transaction, patch });
+    this.status = `applying ${transaction.label}…`;
+    this.#armTopologyDeadline();
   }
 
   // Compatibility seam for the browser fixture; production paths use proposeTopology.
@@ -323,8 +363,13 @@ export class SceneSession {
     this.proposeTopology("rebuild patch", () => {});
   }
 
-  #armTopologyDeadline(): void {
+  #clearTopologyDeadline(): void {
     if (this.#topologyDeadline) clearTimeout(this.#topologyDeadline);
+    this.#topologyDeadline = null;
+  }
+
+  #armTopologyDeadline(): void {
+    this.#clearTopologyDeadline();
     this.#topologyDeadline = setTimeout(() => {
       this.topology = deadlineElapsed(this.topology, Date.now());
       if (this.topology.outcome.kind === "unknown")
@@ -353,7 +398,7 @@ export class SceneSession {
     );
     if (next === before) return; // a late reply to an edit that is no longer in flight
     this.topology = next;
-    if (this.#topologyDeadline) clearTimeout(this.#topologyDeadline);
+    this.#clearTopologyDeadline();
     const { outcome, accepted } = next;
     if (outcome.kind === "rejected") {
       this.#heldMoves.clear(); // the scene stays, and it already has them
@@ -379,18 +424,14 @@ export class SceneSession {
     edit.settled?.({ kind: "accepted" });
   }
 
-  recoverTopology(): void {
-    const result = recover(this.topology, Date.now());
-    this.topology = result.state;
-    if (!result.request || !this.send) return;
-    this.editFailure = null; // what was refused while the engine was silent can be tried again
-    // Rebuild from the latest accepted scene (therefore retaining runtime/UI edits), then replay the
-    // retained scoped proposal into that detached candidate.
+  /** Submit the edit the previous engine never confirmed, against the scene as it is now. */
+  #replayUnconfirmed(send: (msg: ControlMessage) => void): void {
+    const { state, request } = recover(this.topology, Date.now());
+    this.topology = state;
+    if (!request) return;
     const candidate = structuredClone($state.snapshot(this.scene));
-    (result.request.delta.payload as StructuralEdit).apply(candidate);
-    this.send({ type: "loadPatch", transaction: result.request, patch: candidate.patch });
-    this.status = "recovering topology…";
-    this.#armTopologyDeadline();
+    (request.delta.payload as StructuralEdit).apply(candidate);
+    this.#submitPatch(send, request, candidate.patch);
   }
 
   retryTopology(): void {
@@ -619,112 +660,149 @@ export class SceneSession {
     this.proposeTopology("reload scene", () => {});
   }
 
-  // Bring the engine up: instantiate the worklet with the current patch + monitor volume, wire the
-  // streaming callbacks to this session's state, and on `ready` seed the param values. The engine is
-  // built from the patch and already sits at them, so only knobs moved since then are sent. Leaves the
-  // AudioContext **suspended** — call `resume()` from a user gesture to hear anything. `onReady` lets the
-  // view root finish bring-up with its own view-side pieces (e.g. the scene view requests Web MIDI there).
-  async start(
-    onReady: (r: ReadyMessage, send: (msg: ControlMessage) => void) => void,
-  ): Promise<void> {
-    if (this.started || this.#disposed) return;
-    this.started = true;
-    // The OPFS storage worker owns the take files (sync access handles need a Worker). Create it once
-    // here; the record/playback orchestrator that drives it is built on `ready` (it needs `send`).
-    this.#storageWorker = new Worker(new URL("./storage-worker.ts", import.meta.url), {
-      type: "module",
-    });
-    this.#storage = new StorageClient(this.#storageWorker);
+  /** Bring the engine up for the first time, unless one is up or coming up already. `onReady` lets the
+   *  view root finish bring-up with its own view-side pieces (e.g. the scene view requests Web MIDI
+   *  there); it runs again for every engine built later. Leaves the AudioContext **suspended** — call
+   *  `resume()` from a user gesture to hear anything. A failure lands in {@link engine}, never thrown. */
+  async start(onReady: EngineReadyHook): Promise<void> {
+    if (this.started) return;
+    this.#onReady = onReady;
+    await this.restartEngine();
+  }
+
+  /** Replace the engine — crashed, silent or never started — with a new one built from the current
+   *  scene, which holds every accepted edit and the latest knob values. */
+  async restartEngine(): Promise<void> {
+    const { kind } = this.engine;
+    if (this.#disposed || kind === "starting" || kind === "restarting") return;
+    this.editFailure = null; // what was refused while the engine was silent can be tried again
+    this.#releaseEngine();
+    this.engine = { kind: kind === "off" ? "starting" : "restarting" };
+    await this.bringUpEngine();
+  }
+
+  /** Build an engine. Protected so a fixture can stand in for it. */
+  protected async bringUpEngine(): Promise<void> {
     try {
-      const control: EngineControl = await startEngine(
-        this.plainPatch(),
-        {
-          onStatus: (m) => {
-            this.status = m;
-          },
-          onHealth: (h: HealthMessage) => {
-            this.health = healthSummary(h);
-          },
-          onLevel: (peak) => {
-            this.level = peak;
-          },
-          onReadouts: (r) => {
-            this.readings = Object.fromEntries(r);
-          },
-          onLosses: (l) => {
-            this.losses = l;
-            // `losses` is re-sent once from inside the quantum that installs a hot-swapped scene, so this
-            // is the "swap landed" signal. Re-apply the track model *here* (not in hotSwap) — the fresh
-            // recorder is now live, so arm/monitor/input/level land on it instead of the outgoing one.
-            this.applyTrackState();
-          },
-          onDeviceDescriptors: (deviceDescriptors) => {
-            this.deviceDescriptors = deviceDescriptors;
-            // Re-sent when a hot-swap installs. Acceptance already seeded from the same descriptors;
-            // saved values win, so reseeding is idempotent.
-            this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
-          },
-          onTopologyAccepted: (transaction, derived) =>
-            this.receiveTopology("accepted", transaction, { derived }),
-          onTopologyRejected: (transaction, message) =>
-            this.receiveTopology("rejected", transaction, { message }),
-          onTopologyInstalled: () => {
-            this.applyTrackState();
-            this.#refreshAllWaveforms();
-            this.status = "topology installed";
-          },
-          // DAW transport ticks: mirror per-device state for the UI and top up each playing ring.
-          onTransports: (states) => {
-            const map: Record<string, TransportState> = {};
-            for (const s of states) {
-              map[s.device] = s;
-              this.#daw?.pump(s.device, s.playhead);
-            }
-            this.transports = map;
-          },
-          // Record relay: the worklet brackets each take (started/stopped headers); forward to storage.
-          onRecordStarted: (device, track, header) => {
-            this.#daw?.recordStarted(device, track, header);
-          },
-          onRecorded: (device, track, bytes) => {
-            this.#daw?.recorded(device, track, bytes);
-          },
-          onRecordStopped: (device, track, header) => {
-            // Finalize the take's header, then recompute its waveform thumbnail from the stored file.
-            void this.#daw
-              ?.recordStopped(device, track, header)
-              .then(() => this.#refreshWaveform(device, track));
-          },
-          onReady: (r: ReadyMessage, sendFn) => {
-            this.catalog = r.catalog;
-            this.cables = r.cables;
-            this.losses = r.losses;
-            this.deviceDescriptors = r.deviceDescriptors;
-            this.latencyMs = r.signalPathLatencyMs;
-            this.send = sendFn;
-            this.ready = true;
-            // The orchestrator needs `send` + the storage client (created in `start`).
-            if (this.#storage) this.#daw = new DawController(sendFn, this.#storage);
-            this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
-            this.#heldMoves.settle(sendFn, this.paramValues);
-            this.applyTrackState(); // match the fresh recorder to the scene's track model
-            this.#refreshAllWaveforms(); // show any takes already on disk
-            onReady(r, sendFn);
-          },
-        },
-        this.volume,
-      );
+      // The OPFS storage worker owns the take files (sync access handles need a Worker). The
+      // record/playback orchestrator that drives it is built on `ready` (it needs `send`).
+      this.#storageWorker = new Worker(new URL("./storage-worker.ts", import.meta.url), {
+        type: "module",
+      });
+      this.#storage = new StorageClient(this.#storageWorker);
+      const control = await startEngine(this.plainPatch(), this.#engineHandlers(), this.volume);
       // The view unmounted while the engine was coming up: tear it straight down.
       if (this.#disposed) {
         await control.dispose();
         return;
       }
-      this.#disposeEngine = control.dispose;
-      this.#setVolume = control.setVolume;
-      this.#resume = control.resume;
+      this.#control = control;
+      control.setVolume(this.volume); // it may have moved meanwhile
+      if (this.#audible) void control.resume();
     } catch (err) {
-      this.status = `error: ${err}`;
-      this.started = false;
+      this.#engineFailed(errorText(err));
     }
+  }
+
+  /** The engine couldn't start, or died. Nothing of it can be reused, so it is released at once. */
+  #engineFailed(reason: string): void {
+    if (this.#disposed) return;
+    const phase = this.engine.kind === "running" ? "crash" : "start";
+    this.#releaseEngine();
+    this.engine = { kind: "failed", phase, reason };
+    this.status =
+      phase === "crash" ? `engine crashed: ${reason}` : `engine start failed: ${reason}`;
+  }
+
+  /** Bring a new engine level with the session. It was built from the scene and already sits at its
+   *  params, so only knobs moved since then are sent. */
+  protected engineReady(send: (msg: ControlMessage) => void): void {
+    this.send = send;
+    this.ready = true;
+    this.engine = { kind: "running" };
+    this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
+    this.applyTrackState(); // match the fresh recorder to the scene's track model
+    this.#refreshAllWaveforms(); // show any takes already on disk
+    if (this.topology.outcome.kind === "unknown") {
+      // Keep the moves: the replayed edit may replace the values they were stored in.
+      this.#heldMoves.sendTo(send, this.paramValues);
+      this.#replayUnconfirmed(send);
+    } else {
+      this.#heldMoves.settle(send, this.paramValues);
+      this.topology = invalidateGeneration(this.topology);
+    }
+  }
+
+  /** Stream the worklet's callbacks into this session's state. */
+  #engineHandlers(): EngineHandlers {
+    return {
+      onStatus: (m) => {
+        this.status = m;
+      },
+      onFailure: (reason) => this.#engineFailed(reason),
+      onHealth: (h: HealthMessage) => {
+        this.health = healthSummary(h);
+      },
+      onLevel: (peak) => {
+        this.level = peak;
+      },
+      onReadouts: (r) => {
+        this.readings = Object.fromEntries(r);
+      },
+      onLosses: (l) => {
+        this.losses = l;
+        // `losses` is re-sent once from inside the quantum that installs a hot-swapped scene, so this
+        // is the "swap landed" signal. Re-apply the track model *here* (not in hotSwap) — the fresh
+        // recorder is now live, so arm/monitor/input/level land on it instead of the outgoing one.
+        this.applyTrackState();
+      },
+      onDeviceDescriptors: (deviceDescriptors) => {
+        this.deviceDescriptors = deviceDescriptors;
+        // Re-sent when a hot-swap installs. Acceptance already seeded from the same descriptors;
+        // saved values win, so reseeding is idempotent.
+        this.paramValues = params.seedParamValues(this.scene, this.descriptorOf);
+      },
+      onTopologyAccepted: (transaction, derived) =>
+        this.receiveTopology("accepted", transaction, { derived }),
+      onTopologyRejected: (transaction, message) =>
+        this.receiveTopology("rejected", transaction, { message }),
+      onTopologyInstalled: () => {
+        this.applyTrackState();
+        this.#refreshAllWaveforms();
+        this.status = "topology installed";
+      },
+      // DAW transport ticks: mirror per-device state for the UI and top up each playing ring.
+      onTransports: (states) => {
+        const map: Record<string, TransportState> = {};
+        for (const s of states) {
+          map[s.device] = s;
+          this.#daw?.pump(s.device, s.playhead);
+        }
+        this.transports = map;
+      },
+      // Record relay: the worklet brackets each take (started/stopped headers); forward to storage.
+      onRecordStarted: (device, track, header) => {
+        this.#daw?.recordStarted(device, track, header);
+      },
+      onRecorded: (device, track, bytes) => {
+        this.#daw?.recorded(device, track, bytes);
+      },
+      onRecordStopped: (device, track, header) => {
+        // Finalize the take's header, then recompute its waveform thumbnail from the stored file.
+        void this.#daw
+          ?.recordStopped(device, track, header)
+          .then(() => this.#refreshWaveform(device, track));
+      },
+      onReady: (r, send) => {
+        this.catalog = r.catalog;
+        this.cables = r.cables;
+        this.losses = r.losses;
+        this.deviceDescriptors = r.deviceDescriptors;
+        this.latencyMs = r.signalPathLatencyMs;
+        if (this.#storage) this.#daw = new DawController(send, this.#storage);
+        this.engineReady(send);
+        this.#onReady?.(r, send);
+      },
+    };
   }
 }

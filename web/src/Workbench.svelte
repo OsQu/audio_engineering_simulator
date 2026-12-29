@@ -33,14 +33,13 @@
   let { typeId, navigate }: Props = $props();
 
   // This view root's own session, booted on the bootstrap scene so the worklet builds + posts the catalog
-  // even for an unknown typeId. Boot on mount (suspended); start() is idempotent so the effect is safe.
+  // even for an unknown typeId. Boot once, on mount (suspended). Untracked: start() reads the state it goes on
+  // to change, so a failed start would otherwise run this again, forever. A retry is the user's to ask for.
   const session = new SceneSession(bootstrapScene());
   $effect(() => {
-    void session.start(() => {});
+    untrack(() => void session.start(() => {}));
   });
-  // Unmount (a switch back to the scene view) releases the engine, storage worker and MIDI binding. Its
-  // own dependency-free effect: the start effect above re-runs on reactive reads inside `start()`, and
-  // its cleanup would dispose the session on every rerun.
+  // Unmount (a switch back to the scene view) releases the engine, storage worker and MIDI binding.
   $effect(() => () => session.dispose());
 
   // Autoplay: the context is suspended until the first user interaction (a click/keypress anywhere).
@@ -65,10 +64,10 @@
   let loadedFor = $state<string | null>(null);
   let attemptedFor = $state<string | null>(null);
   const LOAD_BENCH = "load workbench scene";
-  // Between edits: nothing in flight, and nothing waiting to be recovered.
+  // Between edits: an engine to take one, nothing in flight, and nothing waiting to be recovered.
   const channelFree = $derived.by(() => {
     const { kind } = session.topology.outcome;
-    return kind !== "submitting" && kind !== "unknown";
+    return session.send !== null && kind !== "submitting" && kind !== "unknown";
   });
   // The requested device's load was tried and didn't take, so the bench still shows another one.
   const benchMismatch = $derived(
@@ -291,8 +290,11 @@
 />
 
 <main class="workbench" class:drawer-open={!!requested && debugOpen}>
+  <EditNotice {session} {patch} />
   {#if !session.ready}
-    <p class="booting">Booting engine… <span class="muted">{session.status}</span></p>
+    {#if session.engine.kind !== "failed"}
+      <p class="booting">Booting engine… <span class="muted">{session.status}</span></p>
+    {/if}
   {:else if requested}
     <header class="head">
       <span class="name">{requested.name}</span>
@@ -343,7 +345,6 @@
       </button>
       <button type="button" class="back" onclick={() => navigate("/")}>← scene view</button>
     </header>
-    <EditNotice {session} {patch} />
     {#if benchMismatch}
       <div class="mismatch">
         The bench still shows {session.descriptorOf(BENCH_DEVICE)?.name ?? "another device"}.
