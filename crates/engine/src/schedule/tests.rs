@@ -506,7 +506,7 @@ mod converter_phenomena {
     #[test]
     fn a_weak_anti_alias_filter_folds_back_more_than_a_strong_one() {
         // A 40 kHz tone is above the 24 kHz decimated Nyquist; unrejected it folds to 48 − 40 =
-        // 8 kHz. A steep filter (the default 161 taps) attenuates it deep into the stopband; a
+        // 8 kHz. A steep filter (the default) attenuates it deep into the stopband; a
         // short one (15 taps) can't, so far more leaks back. Measure the 8 kHz alias bin.
         let tone = || SineSource::new(40_000.0, Volts::new(0.5), Volts::new(0.0), Ohms::new(1.0));
         let strong = AdConverter::new(
@@ -1350,7 +1350,7 @@ mod multichannel_digital {
         let block = 384; // a multiple of M = 8, per compile's decimation constraint
         let mut sched = compile(g, block, rate(), 0).expect("multichannel digital chain compiles");
         let mut out = VoltageBuffer::zeros(block, rate());
-        // Run enough blocks for the AD/DA FIRs (161 taps) to settle well past their group delay.
+        // Run enough blocks for the AD/DA FIRs (321 taps) to settle well past their group delay.
         for _ in 0..40 {
             sched.process(&mut out);
         }

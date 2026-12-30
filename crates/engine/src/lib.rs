@@ -31,7 +31,7 @@ pub use electrical::{
     Cable, Farads, InputZ, Ohms, OnePole, OutputZ, PhantomLoad, PhantomSupply, Thevenin,
     divider_gain,
 };
-pub use fir::{Decimator, Interpolator, kaiser_beta};
+pub use fir::{CONVERTER_STOPBAND_DB, Decimator, Interpolator, converter_taps, kaiser_beta};
 pub use graph::{Graph, NodeId};
 pub use level::{
     dbu_to_volts, dbv_to_volts, headroom_db, pascals_to_spl, sample_to_dbfs, spl_to_pascals,

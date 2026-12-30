@@ -7,19 +7,15 @@
 //! **no clock domain**, rides on **no modeled-converter rate**, and has no dBFS-calibration
 //! meaning. Its one job is to stay **transparent**: every audible artifact in a render must
 //! originate in the *modeled* AD/DA under test, never here. So it reuses the same windowed-sinc
-//! [`Decimator`] the modeled AD uses, with the same steep default spec.
+//! [`Decimator`] the modeled AD uses, with the same default spec ([`converter_taps`]).
 //!
 //! It lives in its **own crate** (depending only on `engine`, no native deps) so it is reachable
 //! from both the native render harness *and* the wasm32 browser bindings. Keeping it out of
 //! `engine` makes the "capture is outside the simulation" boundary explicit.
 
-use engine::{AnalogRate, Decimator, SampleRate, kaiser_beta};
-
-/// Anti-alias filter length / stopband — mirrors the modeled AD's transparent default
-/// (`AdConverter`'s `DEFAULT_AA_TAPS` / `DEFAULT_STOPBAND_DB`), so the capture is at least as
-/// clean as the converters it renders.
-const AA_TAPS: usize = 161;
-const STOPBAND_DB: f64 = 96.0;
+use engine::{
+    AnalogRate, CONVERTER_STOPBAND_DB, Decimator, SampleRate, converter_taps, kaiser_beta,
+};
 
 /// Converts the tapped speaker **voltage** (at the analog rate) into normalized host **samples**
 /// (±1.0 = full scale, at the host rate).
@@ -58,7 +54,11 @@ impl Capture {
             "capture full-scale volts must be finite and > 0, got {full_scale_volts}"
         );
         Self {
-            decimator: Decimator::lowpass(AA_TAPS, m as usize, kaiser_beta(STOPBAND_DB)),
+            decimator: Decimator::lowpass(
+                converter_taps(m as usize),
+                m as usize,
+                kaiser_beta(CONVERTER_STOPBAND_DB),
+            ),
             inv_full_scale: 1.0 / full_scale_volts,
         }
     }
@@ -119,8 +119,8 @@ mod tests {
         )
     }
 
-    /// Steady DC settles to `volts / full_scale` once the 161-tap history has filled; check the
-    /// last output of a 384-sample block (48 outputs — well past the ~20-output settling point).
+    /// Steady DC settles to `volts / full_scale` once the 321-tap history has filled; check the
+    /// last output of a 384-sample block (48 outputs — past the 41 that fill it).
     fn settled_dc(volts: f32) -> f32 {
         let mut cap = capture();
         let input = vec![volts; 384];
@@ -134,6 +134,33 @@ mod tests {
         let cap = capture();
         assert_eq!(cap.factor(), 8); // 384 kHz / 48 kHz
         assert_eq!(cap.host_len(384), 48);
+    }
+
+    /// The capture must be as clean as the modeled converters at any analog rate, or its own
+    /// artifacts would be heard as theirs: 20 kHz within 0.01 dB (10^(±0.01/20) = 1 ± 0.00115), and
+    /// 28 kHz, which folds to 48 − 28 = 20 kHz, at least 95 dB down (10^(−95/20) = 1.778e-5).
+    #[test]
+    fn response_matches_the_converters_at_every_analog_rate() {
+        for factor in [4_usize, 8, 16] {
+            let hz = 48_000.0 * factor as f64;
+            // RMS over 240 outputs (whole cycles of 20 kHz) after 48 to settle, scaled to a peak.
+            let level = |freq: f64| {
+                let mut cap = Capture::new(AnalogRate::new(hz), SampleRate::new(48_000.0), 1.0);
+                let input: Vec<f32> = (0..288 * factor)
+                    .map(|n| (0.5 * (std::f64::consts::TAU * freq * n as f64 / hz).sin()) as f32)
+                    .collect();
+                let mut out = vec![0.0_f32; 288];
+                cap.process(&input, &mut out);
+                let sum: f64 = out[48..].iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+                (sum / 240.0 * 2.0).sqrt() / 0.5
+            };
+            assert_relative_eq!(level(20_000.0), 1.0, epsilon = 0.00115);
+            assert!(
+                level(28_000.0) <= 1.778e-5,
+                "at {factor}x: {}",
+                level(28_000.0)
+            );
+        }
     }
 
     #[test]

@@ -8,10 +8,10 @@
 mod sine;
 
 use engine::{
-    AdConverter, AnalogRate, BitDepth, Cable, ClockDomainId, Compressor, DaConverter, Decimator,
-    EqBand, EventMessage, EventQueue, Farads, GainStage, Graph, InputZ, Lane, Node, NodeId,
-    NoiseDensity, Ohms, Params, SampleBuffer, SampleRate, Speaker, SynthVoice, TestSource,
-    ThreeBandEq, VoltageBuffer, Volts, compile, kaiser_beta, volts_to_dbu,
+    AdConverter, AnalogRate, BitDepth, CONVERTER_STOPBAND_DB, Cable, ClockDomainId, Compressor,
+    DaConverter, Decimator, EqBand, EventMessage, EventQueue, Farads, GainStage, Graph, InputZ,
+    Lane, Node, NodeId, NoiseDensity, Ohms, Params, SampleBuffer, SampleRate, Speaker, SynthVoice,
+    TestSource, ThreeBandEq, VoltageBuffer, Volts, compile, kaiser_beta, volts_to_dbu,
 };
 use harness::render::{RenderConfig, render_to_samples};
 use harness::wav;
@@ -463,7 +463,8 @@ fn scenario_noise_floor() {
 /// Decimation factor for the demo: 384 kHz → 48 kHz.
 const M_FIR: usize = 8;
 /// Tap counts for the strong (steep) and weak (leaky) filters — the "weak filter" knob.
-const FIR_TAPS_STRONG: usize = 161;
+/// Strong is the converters' own default at this factor: `converter_taps(M_FIR)`.
+const FIR_TAPS_STRONG: usize = 321;
 const FIR_TAPS_WEAK: usize = 13;
 /// Frequency-sweep range and resolution.
 const FIR_FMIN: f64 = 1_000.0;
@@ -474,7 +475,7 @@ const FIR_SWEEP_LEN: usize = 16_384;
 
 fn scenario_fir_antialias() {
     println!("\n=== Scenario 5: FIR anti-alias filter, decimating 384 kHz → 48 kHz ===");
-    let beta = kaiser_beta(80.0);
+    let beta = kaiser_beta(CONVERTER_STOPBAND_DB);
     let lo_nyquist = rate().as_hz() / (2.0 * M_FIR as f64); // 24 kHz
 
     // Sweep: log-spaced input frequencies, the level (dB, ref input) surviving decimation through
@@ -512,7 +513,7 @@ fn scenario_fir_antialias() {
     }
 
     plot_fir(
-        "Surviving level (dB, y) vs log10(freq) — strong (161 taps) vs weak (13 taps); vertical = 24 kHz Nyquist",
+        "Surviving level (dB, y) vs log10(freq) — strong (321 taps) vs weak (13 taps); vertical = 24 kHz Nyquist",
         &strong,
         &weak,
         lo_nyquist.log10() as f32,
@@ -607,7 +608,7 @@ fn scenario_saw_across_domains() {
 
     // ~3 cycles from each signal's steady tail (440 Hz ⇒ 872 analog / 109 digital samples per
     // cycle), on a shared ±0.9 scale (a touch above the 0.7 V sawtooth so the band-limiting
-    // overshoot stays visible). The AD+DA group delays shift the reconstruction by ~160 analog
+    // overshoot stays visible). The AD+DA group delays shift the reconstruction by 320 analog
     // samples vs the source — the shape matches, the phase is offset.
     let a_cyc = (rate().as_hz() / 440.0) as usize;
     let d_cyc = (digital_rate.as_hz() / 440.0) as usize;

@@ -11,7 +11,8 @@
 //! off the hot path); [`Decimator::process`] then only multiplies and accumulates. The number of
 //! taps is the demonstrable **"weak filter" knob**: a short kernel widens the transition band and
 //! lifts the stopband floor, so content above the decimated Nyquist leaks through and folds back
-//! as audible aliasing.
+//! as audible aliasing. What counts as short is relative to the rate change: [`converter_taps`] gives
+//! the length that keeps a converter's response the same at every analog rate.
 
 use std::f64::consts::PI;
 
@@ -84,6 +85,30 @@ pub fn kaiser_beta(stopband_db: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Taps per **digital-rate** sample in a converter's default filter.
+const CONVERTER_TAPS_PER_SAMPLE: usize = 40;
+
+/// Stopband attenuation (dB) a converter's default filter is designed for; shapes the Kaiser window.
+pub const CONVERTER_STOPBAND_DB: f64 = 96.0;
+
+/// Length of a converter's default filter when the analog rate is `factor` times the digital rate
+/// `fs`: 40 taps per digital sample, plus one to keep the kernel symmetric about a tap.
+///
+/// The width of the transition band, relative to `fs`, depends on the taps per digital sample. So
+/// the length follows `factor`, and the response is the same at every analog rate. Designed for
+/// [`CONVERTER_STOPBAND_DB`], for a 48 kHz converter:
+///
+/// - **Passband:** flat within 0.01 dB up to 20 kHz (0.417 `fs`).
+/// - **Stopband:** at least 95 dB down from 28 kHz (0.583 `fs`), the first frequency that folds to
+///   20 kHz or below.
+/// - **Between them** the filter rolls off through −6 dB at Nyquist (24 kHz), so input from 24 to
+///   28 kHz still folds, partly attenuated, into 20–24 kHz.
+/// - **Delay:** 20 digital samples, 0.417 ms.
+#[must_use]
+pub fn converter_taps(factor: usize) -> usize {
+    CONVERTER_TAPS_PER_SAMPLE * factor + 1
 }
 
 /// The last `len` samples pushed, readable as one contiguous slice.

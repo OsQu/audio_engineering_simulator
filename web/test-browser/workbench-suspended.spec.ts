@@ -43,9 +43,9 @@ test("the bench shows the requested device and its pins before any gesture", asy
 });
 
 test("signal-path latency follows the patched scene", async ({ page }) => {
-  // The bootstrap synth has just the capture FIR: 80 / 384 kHz = 0.21 ms. The 8i6 adds its converters.
+  // The bootstrap synth has just the capture FIR: 160 / 384 kHz = 0.42 ms. The 8i6 adds its converters.
   await openSuspended(page, "/devices/scarlett_8i6");
   await expect(deviceTitle(page)).toHaveText("Scarlett 8i6");
-  await expect(stat(page, "Signal-path latency")).not.toContainText("0.21");
+  await expect(stat(page, "Signal-path latency")).not.toContainText("0.42");
   expect(await contextState(page)).toBe("suspended");
 });

@@ -2,15 +2,10 @@
 
 use super::Node;
 use crate::electrical::{Ohms, OutputZ};
-use crate::fir::{Interpolator, kaiser_beta};
+use crate::fir::{CONVERTER_STOPBAND_DB, Interpolator, converter_taps, kaiser_beta};
 use crate::param::{ParamDecl, ParamId, Params};
 use crate::port::{AudioFormat, DigitalFace, InputPort, OutputPort};
 use crate::signal::{AnalogRate, BitDepth, Lane, SampleRate, Volts};
-
-/// Default reconstruction filter length — a steep kernel matching the AD's anti-alias filter.
-const DEFAULT_RECON_TAPS: usize = 161;
-/// Default reconstruction stopband attenuation target, shaping the Kaiser window.
-const DEFAULT_STOPBAND_DB: f64 = 96.0;
 
 /// A **DA converter**: it lifts a digital stream back to the oversampled analog rate, the modeled
 /// boundary where dBFS samples become volts. The mirror of [`AdConverter`](super::AdConverter).
@@ -21,7 +16,10 @@ const DEFAULT_STOPBAND_DB: f64 = 96.0;
 ///    digital over clips here, and its harmonics are in the analog output.
 /// 2. **Reconstruction interpolation** — a polyphase windowed-sinc FIR ([`Interpolator`]) upsamples
 ///    the digital stream to the analog rate, inserting `M − 1` zeros between samples and low-passing
-///    at the pre-upsampling Nyquist so the spectral images of the zero-stuffed signal are rejected.
+///    around the pre-upsampling Nyquist to reject the spectral images of the zero-stuffed signal.
+///    The default length follows the oversampling ratio ([`converter_taps`]), so at any analog rate a
+///    48 kHz converter is flat to 20 kHz and the images of everything up to 20 kHz are at least 95 dB
+///    down. Content from 20 to 24 kHz leaves a partly attenuated image between 24 and 28 kHz.
 ///    Its tap count is the "weak filter" knob ([`with_recon_taps`](Self::with_recon_taps)); a short
 ///    kernel leaves images in the band (audible imaging).
 ///    The curve it draws **may overshoot full scale between samples** (an inter-sample peak), as in a
@@ -37,8 +35,8 @@ const DEFAULT_STOPBAND_DB: f64 = 96.0;
 /// that are already on the bit grid and produces continuous volts.
 pub struct DaConverter {
     rate: SampleRate,
-    /// Reconstruction FIR length — the "weak filter" knob.
-    recon_taps: usize,
+    /// Reconstruction FIR length override — the "weak filter" knob. `None` ⇒ [`converter_taps`].
+    recon_taps: Option<usize>,
     /// Peak volts at digital full scale (normalized → volts).
     reference: f64,
     /// The reconstruction interpolator, built at [`prepare`](Node::prepare) once the factor is known.
@@ -76,7 +74,7 @@ impl DaConverter {
         );
         Self {
             rate,
-            recon_taps: DEFAULT_RECON_TAPS,
+            recon_taps: None,
             reference: f64::from(reference),
             interp: None,
             param_decls: [ParamDecl {
@@ -91,11 +89,11 @@ impl DaConverter {
         }
     }
 
-    /// Override the reconstruction filter length — the demonstrable "weak filter" knob. A short
+    /// Override the reconstruction filter length (in analog-rate taps) — the demonstrable "weak filter" knob. A short
     /// kernel can't reject the upsampling images, so they leak through (audible imaging).
     #[must_use]
     pub fn with_recon_taps(mut self, taps: usize) -> Self {
-        self.recon_taps = taps;
+        self.recon_taps = Some(taps);
         self
     }
 
@@ -123,9 +121,9 @@ impl Node for DaConverter {
         // constraints were already validated when `compile` sized this DA's input lane.
         let m = (rate.as_hz() / self.rate.as_hz()).round().max(1.0) as usize;
         self.interp = Some(Interpolator::lowpass(
-            self.recon_taps,
+            self.recon_taps.unwrap_or_else(|| converter_taps(m)),
             m,
-            kaiser_beta(DEFAULT_STOPBAND_DB),
+            kaiser_beta(CONVERTER_STOPBAND_DB),
         ));
     }
 
@@ -213,12 +211,54 @@ mod tests {
     }
 
     #[test]
+    fn response_meets_the_target_at_every_analog_rate() {
+        // At 4×, 8× and 16× the 48 kHz converter, for full-scale tones:
+        //   droop at 20 kHz within 0.01 dB of unity: 10^(±0.01/20) = 1 ± 0.00115;
+        //   images at k·48 kHz ± f at least 95 dB down: 10^(−95/20) = 1.778e-5.
+        // 20 kHz has the image nearest the band, at 48 − 20 = 28 kHz.
+        for factor in [4_usize, 8, 16] {
+            let rate = AnalogRate::new(lo().as_hz() * factor as f64);
+            for freq in [1_000.0, 12_000.0, 20_000.0] {
+                let mut da =
+                    DaConverter::new(lo(), BitDepth::new(24), Volts::new(1.0), Ohms::new(150.0));
+                da.prepare(rate);
+                assert_relative_eq!(da.group_delay_samples() / factor as f64, 20.0);
+
+                // 48 samples settle the 41-sample kernel; 240 more are whole cycles of every tone.
+                let inp = [Lane::Sample(SampleBuffer::from_samples(
+                    digital_sine(freq, 1.0, 288),
+                    lo(),
+                    BitDepth::new(24),
+                    ClockDomainId::SINGLE,
+                ))];
+                let mut out = [Lane::Voltage(VoltageBuffer::zeros(288 * factor, rate))];
+                da.process(&Params::EMPTY, &inp, &mut out);
+                let settled = &out[0].voltage().as_slice()[48 * factor..];
+
+                assert_relative_eq!(tone_amplitude(settled, freq, rate), 1.0, epsilon = 0.00115);
+                for k in 1..=factor / 2 {
+                    let center = k as f64 * lo().as_hz();
+                    for image in [center - freq, center + freq] {
+                        if image < rate.as_hz() / 2.0 {
+                            let level = tone_amplitude(settled, image, rate);
+                            assert!(
+                                level <= 1.778e-5,
+                                "{freq} Hz at {factor}x leaves {level} at {image} Hz"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn half_full_scale_reconstructs_to_half_reference() {
         // 0.5 normalized into a 10 V-peak reference ⇒ 5 V analog, once the filter settles.
         let mut da = DaConverter::new(lo(), BitDepth::new(24), Volts::new(10.0), Ohms::new(150.0));
         da.prepare(hi());
         let out = run(&mut da, &[0.5_f32; 960]);
-        // Past settling (group delay ~161/2 hi-rate samples ≈ 80), the tail sits at 5 V.
+        // Past settling (the 321-tap kernel spans 320 hi-rate samples), the tail sits at 5 V.
         assert!(
             out[800..].iter().all(|&v| (v - 5.0).abs() < 1e-2),
             "0.5 full-scale should reconstruct to half the reference voltage"
@@ -336,7 +376,7 @@ mod tests {
         assert_relative_eq!(peak, 1.0, epsilon = 1e-6); // 48 samples/cycle: one lands on the crest
 
         let mut plain =
-            Interpolator::lowpass(DEFAULT_RECON_TAPS, 8, kaiser_beta(DEFAULT_STOPBAND_DB));
+            Interpolator::lowpass(converter_taps(8), 8, kaiser_beta(CONVERTER_STOPBAND_DB));
         let mut expected = vec![0.0_f32; samples.len() * 8];
         plain.process(&samples, &mut expected);
 

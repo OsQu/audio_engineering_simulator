@@ -161,7 +161,12 @@ The analog domain runs at a **high internal sample rate** (e.g. ~8× the digital
 proxy for "continuous." This is what makes the AD/DA boundary real and teachable:
 - The modeled **AD** does a genuine job — anti-alias filter → decimate → quantize. Weaken the
   filter and aliasing actually folds back; drop bit depth and quantization noise is audible.
-- The modeled **DA** does upsample → reconstruction filter back to volts.
+  The default filter's length follows the oversampling ratio (40 taps per digital sample), so the
+  analog rate doesn't change the response. A 48 kHz converter is flat within 0.01 dB to 20 kHz and
+  at least 95 dB down from 28 kHz, for 20 digital samples (0.417 ms) of delay. It is −6 dB at the
+  24 kHz Nyquist, so input from 24 to 28 kHz still folds, partly attenuated, into 20–24 kHz.
+- The modeled **DA** does upsample → reconstruction filter back to volts, with the same filter. The
+  implicit capture uses it too, so it never leaks more than the converters it renders.
 
 Honest caveat (per the clarity-but-honest principle): it is still discrete samples under the
 hood — true continuity is impossible on a computer. Heavy oversampling is exactly how real

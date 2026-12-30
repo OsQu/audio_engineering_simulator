@@ -2,25 +2,22 @@
 
 use super::Node;
 use crate::electrical::{InputZ, Ohms};
-use crate::fir::{Decimator, kaiser_beta};
+use crate::fir::{CONVERTER_STOPBAND_DB, Decimator, converter_taps, kaiser_beta};
 use crate::param::{ParamDecl, ParamId, Params};
 use crate::port::{AudioFormat, DigitalFace, InputPort, OutputPort};
 use crate::rng::Rng;
 use crate::signal::{AnalogRate, BitDepth, Lane, SampleRate, Volts};
 
-/// Default anti-alias filter length — a steep kernel that rejects well past the decimated Nyquist.
-const DEFAULT_AA_TAPS: usize = 161;
-/// Default anti-alias stopband attenuation target, shaping the Kaiser window.
-const DEFAULT_STOPBAND_DB: f64 = 96.0;
-
 /// An **AD converter**: it samples the analog voltage at its own digital rate, the modeled
 /// boundary where volts become dBFS samples.
 ///
 /// Three stages, in order:
-/// 1. **Anti-alias decimation** — a polyphase windowed-sinc FIR ([`Decimator`]) band-limits to the
-///    decimated Nyquist and drops the oversampled analog stream to the converter's sample rate, so
-///    nothing folds back. Its tap count is the demonstrable "weak filter" knob
-///    ([`with_aa_taps`](Self::with_aa_taps)).
+/// 1. **Anti-alias decimation** — a polyphase windowed-sinc FIR ([`Decimator`]) band-limits
+///    around the decimated Nyquist and drops the oversampled analog stream to the converter's sample
+///    rate. The default length follows the oversampling ratio ([`converter_taps`]), so at any analog
+///    rate a 48 kHz converter is flat to 20 kHz and anything that would fold to 20 kHz or below is at
+///    least 95 dB down. Input between 24 and 28 kHz still folds, partly attenuated, into 20–24 kHz.
+///    The tap count is the demonstrable "weak filter" knob ([`with_aa_taps`](Self::with_aa_taps)).
 /// 2. **Calibration** — the decimated volts are normalized by the converter's **reference voltage**
 ///    (the peak volts at digital full scale), so a signal at the reference reads 0 dBFS. This is the
 ///    volts↔dBFS calibration the rest of the engine reads via
@@ -36,8 +33,8 @@ const DEFAULT_STOPBAND_DB: f64 = 96.0;
 /// produces is stamped with the converter's rate.
 pub struct AdConverter {
     rate: SampleRate,
-    /// Anti-alias FIR length — the "weak filter" knob.
-    aa_taps: usize,
+    /// Anti-alias FIR length override — the "weak filter" knob. `None` ⇒ [`converter_taps`].
+    aa_taps: Option<usize>,
     /// `1 / reference`, precomputed (volts → normalized).
     inv_ref: f64,
     /// Quantization step on the normalized scale, `1 / 2^(bits−1)`.
@@ -79,7 +76,7 @@ impl AdConverter {
         );
         Self {
             rate,
-            aa_taps: DEFAULT_AA_TAPS,
+            aa_taps: None,
             inv_ref: 1.0 / f64::from(reference),
             delta: bits.step(1.0),
             decimator: None,
@@ -96,11 +93,11 @@ impl AdConverter {
         }
     }
 
-    /// Override the anti-alias filter length — the demonstrable "weak filter" knob. A short kernel
+    /// Override the anti-alias filter length (in analog-rate taps) — the demonstrable "weak filter" knob. A short kernel
     /// can't reject content above the decimated Nyquist, so it folds back (audible aliasing).
     #[must_use]
     pub fn with_aa_taps(mut self, taps: usize) -> Self {
-        self.aa_taps = taps;
+        self.aa_taps = Some(taps);
         self
     }
 
@@ -128,9 +125,9 @@ impl Node for AdConverter {
         // constraints were already validated when `compile` sized this AD's output lane.
         let m = (rate.as_hz() / self.rate.as_hz()).round().max(1.0) as usize;
         self.decimator = Some(Decimator::lowpass(
-            self.aa_taps,
+            self.aa_taps.unwrap_or_else(|| converter_taps(m)),
             m,
-            kaiser_beta(DEFAULT_STOPBAND_DB),
+            kaiser_beta(CONVERTER_STOPBAND_DB),
         ));
     }
 
@@ -229,6 +226,68 @@ mod tests {
         assert_eq!(out.domain(), Domain::DigitalAudio);
         assert_eq!(out.lane_count(), 1); // mono
         assert_eq!(out.digital().unwrap().format().rate(), lo());
+    }
+
+    /// The analog rates the default filter must behave the same at: 4×, 8× and 16× the 48 kHz
+    /// converter.
+    const FACTORS: [usize; 3] = [4, 8, 16];
+
+    /// The settled output of an undithered 1 V-reference AD, `factor`× oversampled, for a
+    /// 1 V-peak tone.
+    fn settled_tone(factor: usize, freq_hz: f64) -> Vec<f32> {
+        // The kernel spans 41 digital samples; the 240 after that are whole cycles of 1 kHz steps.
+        const SETTLE: usize = 48;
+        let bits = BitDepth::new(24);
+        let rate = AnalogRate::new(lo().as_hz() * factor as f64);
+        let mut ad = AdConverter::new(lo(), bits, Volts::new(1.0), Ohms::new(1e6));
+        ad.prepare(rate);
+        let input = sine(freq_hz, Volts::new(1.0), (SETTLE + 240) * factor, rate);
+        let mut out = [Lane::Sample(SampleBuffer::zeros(
+            SETTLE + 240,
+            lo(),
+            bits,
+            ClockDomainId::SINGLE,
+        ))];
+        ad.process(&Params::EMPTY, &[Lane::Voltage(input)], &mut out);
+        out[0].sample().as_slice()[SETTLE..].to_vec()
+    }
+
+    #[test]
+    fn passband_droop_at_20_khz_is_negligible_at_every_analog_rate() {
+        // Target: within 0.01 dB of unity, 10^(±0.01/20) = 1 ± 0.00115.
+        for factor in FACTORS {
+            let amp = tone_amplitude(&settled_tone(factor, 20_000.0), 20_000.0, lo_as_analog());
+            assert_relative_eq!(amp, 1.0, epsilon = 0.00115);
+        }
+    }
+
+    #[test]
+    fn aliases_into_the_audio_band_are_95_db_down_at_every_analog_rate() {
+        // 48 − 28 = 20: input from 28 kHz up is what can fold to 20 kHz or below. Sweep it to the
+        // analog Nyquist; no output sample may exceed 10^(−95/20) = 1.778e-5 of the 1 V input.
+        // The 0.5 kHz offset keeps multiples of 48 kHz, whose alias is DC, off the sine's zeros.
+        for factor in FACTORS {
+            let nyquist_khz = 24 * factor;
+            let tones = std::iter::once(28_000.0)
+                .chain((28..nyquist_khz).map(|khz| khz as f64 * 1_000.0 + 500.0));
+            for freq in tones {
+                let out = settled_tone(factor, freq);
+                let peak = out.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
+                assert!(
+                    peak <= 1.778e-5,
+                    "{freq} Hz at {factor}x leaves {peak} in the output"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn delay_is_20_digital_samples_at_every_analog_rate() {
+        for factor in FACTORS {
+            let mut ad = AdConverter::new(lo(), BitDepth::new(24), Volts::new(1.0), Ohms::new(1e6));
+            ad.prepare(AnalogRate::new(lo().as_hz() * factor as f64));
+            assert_relative_eq!(ad.group_delay_samples() / factor as f64, 20.0);
+        }
     }
 
     #[test]

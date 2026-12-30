@@ -251,14 +251,14 @@ fn chassis_plays_in_tune() {
 #[test]
 fn chassis_honors_note_timing() {
     // A note-on at the block midpoint: the output is silent well *before* it and sounds *after*.
-    // Not a sample-exact boundary — the DA's linear-phase group delay (~80 analog samples for 161
+    // Not a sample-exact boundary — the DA's linear-phase group delay (160 analog samples for 321
     // taps) plus rustysynth's block_size quantization (64 frames · 8 = 512 analog) smear it, so the
     // assertions leave a guard band around the trigger rather than checking the exact sample.
     let block = 32_768;
     let on_at = block as u64 / 2;
     let out = play(GM_ORGAN, block, 69, on_at, None);
 
-    let guard = 512 + 160; // block_size quantization + DA group delay, with margin
+    let guard = 512 + 320; // block_size quantization + DA group delay, with margin
     let before = &out[..on_at as usize - guard];
     let after = &out[on_at as usize + guard..];
     assert!(

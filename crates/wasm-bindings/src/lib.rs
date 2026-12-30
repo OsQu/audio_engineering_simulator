@@ -804,7 +804,7 @@ impl SceneEngine {
     /// the implicit [`Capture`] decimator (all linear-phase). One component of the round-trip latency
     /// the page reports; the dominant terms (the browser's `baseLatency` / `outputLatency`) are
     /// measured JS-side, and the note-stamping quantum (~2.7 ms) is the input-side granularity. Static
-    /// per scene (three matched 161-tap FIRs at 384 kHz ≈ 0.625 ms for the canonical chain). Off the
+    /// per scene (three matched 321-tap FIRs at 384 kHz = 1.25 ms for the canonical chain). Off the
     /// hot path.
     #[wasm_bindgen(getter)]
     #[must_use]
@@ -1201,22 +1201,22 @@ mod tests {
         );
     }
 
-    /// The signal-path latency for the canonical chain is the three matched 161-tap converter FIRs
+    /// The signal-path latency for the canonical chain is the three matched 321-tap converter FIRs
     /// (AD decimator + DA interpolator + capture decimator). Hand calc: each contributes
-    /// (161 − 1)/2 = 80 analog samples ⇒ 240 total / 384 000 Hz = 0.625 ms.
+    /// (321 − 1)/2 = 160 analog samples ⇒ 480 total / 384 000 Hz = 1.25 ms.
     #[test]
     fn scene_engine_reports_signal_path_latency() {
         let engine = SceneEngine::from_patch(&canonical_patch()).expect("builds");
         assert!(
-            (engine.signal_path_latency_ms() - 0.625).abs() < 1e-6,
-            "expected 0.625 ms, got {}",
+            (engine.signal_path_latency_ms() - 1.25).abs() < 1e-6,
+            "expected 1.25 ms, got {}",
             engine.signal_path_latency_ms()
         );
     }
 
     /// A queued scene reports its own latency before any render installs it. Hand calc: a lone synth
-    /// has only the capture decimator, 80 / 384 000 Hz = 0.208333 ms; the queued canonical chain has
-    /// three FIRs = 0.625 ms.
+    /// has only the capture decimator, 160 / 384 000 Hz = 0.416667 ms; the queued canonical chain has
+    /// three FIRs = 1.25 ms.
     #[test]
     fn queued_scene_reports_its_latency_before_install() {
         let lone_synth = Patch {
@@ -1234,13 +1234,13 @@ mod tests {
         let pending = engine
             .pending_signal_path_latency_ms()
             .expect("a scene is queued");
-        assert!((pending - 0.625).abs() < 1e-6, "got {pending}");
+        assert!((pending - 1.25).abs() < 1e-6, "got {pending}");
         let live = engine.signal_path_latency_ms();
-        assert!((live - 0.208_333).abs() < 1e-6, "got {live}");
+        assert!((live - 0.416_667).abs() < 1e-6, "got {live}");
 
         engine.render_quantum();
         assert!(engine.pending_signal_path_latency_ms().is_none());
-        assert!((engine.signal_path_latency_ms() - 0.625).abs() < 1e-6);
+        assert!((engine.signal_path_latency_ms() - 1.25).abs() < 1e-6);
     }
 
     /// The exposed buffer geometry is the pinned config, and the pointer is real — the contract JS
