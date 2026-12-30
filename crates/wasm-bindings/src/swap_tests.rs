@@ -284,3 +284,13 @@ fn an_edit_on_top_of_a_waiting_scene_stays_fresh() {
     assert!(!e.is_rolling("daw"));
     assert_eq!(e.playhead("daw"), 0.0);
 }
+
+/// With the context suspended since the start, only the scene that replaced the first one is heard.
+#[test]
+fn a_scene_replaced_before_the_first_quantum_never_sounds() {
+    let mut silent = tone();
+    silent.devices[2].params[2].value = 0.0;
+    let mut e = engine(&tone());
+    e.queue_patch(&silent, Carry::Nothing).expect("builds");
+    assert!(peak(&render(&mut e, 10)) < 1e-3);
+}

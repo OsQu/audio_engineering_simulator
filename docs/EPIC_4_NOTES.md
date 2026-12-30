@@ -58,8 +58,8 @@ realistic skeuomorphic panels, and seeing/hearing the result. A **pure consumer 
 API** (params, events, scene build/load, probes) — never reaching into engine internals.
 
 **Exit criteria:** build and operate a small studio entirely through the UI — add gear from the catalog,
-place and patch it across spaces, turn its knobs and play it, and see/hear the results — glitch-free,
-with graph edits hot-swapping live under sound.
+place and patch it across spaces, turn its knobs and play it, and see/hear the results, with graph
+edits hot-swapping live under sound (what that guarantees: "Edits under sound" below).
 
 **Watch-outs:**
 
@@ -120,6 +120,25 @@ and the why are recorded.
 - **Graph edits → recompile + `ScheduleSlot` hot-swap, in the worklet** (see Watch-outs). A _value_ param
   change still just reads in `process` (no recompile, per the Epic-1 params-vs-structure rule); only
   structural edits (add/remove device, connect/disconnect) recompile.
+- **Edits under sound: what is guaranteed.** (Where these notes call a
+  hot-swap "glitch-free", they mean this.)
+  - _Unchanged devices go on undisturbed._ A device with the same id, type and structural config keeps its
+    running nodes: held notes, envelopes, filters, meters, transport, tracks. So do cable filters and knob
+    glides. The one config change with an exception is the recorder's: it keeps its transport and the
+    tracks that remain when its track or USB channel count changes. Any other reconfigured device starts
+    fresh, so a guitar that changes preset drops its held note.
+  - _An edit that changes nothing feeding the output is inaudible_, sample for sample.
+  - _Any other edit fades_: out over one 2.67 ms quantum, swap at silence, a 0.4 ms pause while the capture
+    filter forgets the old scene, and back in over the length of one quantum. The fade moves the gain by at
+    most 1.23 % of the signal's peak per sample. It sits after the capture, outside the simulation, so
+    the simulation (and a take) gets the edit as it happens: unplug a source and the take is silent from
+    there.
+  - _A take is never cut short._ Editing during a recording is allowed. An edit that would end the take
+    (removing the computer or a capturing track, loading or reloading a scene) is refused with a reason.
+  - _Loading or reloading a scene starts everything fresh_, transports at 0, behind the same fade.
+  - _Not guaranteed:_ the new scene is compiled on the audio thread, between quanta. A compile that takes
+    longer than the browser's output buffer is a dropout, and no fade hides it. Measured in Node on an
+    M-series Mac: 0.55 ms median for the default studio; up to 22 ms at worst with four more 8i6s.
 - **Power on/off is a control, not a structural edit.** A device exposes a "powered" param its node reads
   (powered-off ⇒ emits silence / passes nothing); toggling power never recompiles. _Why:_ power is
   flipped often and should be instant and glitch-free, like a real unit's standby — a structural rebuild
@@ -176,7 +195,7 @@ _Goal:_ the generic, UI-facing engine surface that retires the named-setter stop
 the pinned-in-Rust canonical patch into a **scene the UI builds, plays, saves, and reloads** — the
 foundation every later Epic-4 Story consumes. Delivered when the canonical patch is built from a
 _serialized scene_ (not hardcoded), played and controlled **generically by device id** through the
-worklet, a scene **save→load round-trips**, and a scene **reload hot-swaps glitch-free** under sound.
+worklet, a scene **save→load round-trips**, and a scene **reload hot-swaps** under sound.
 Anchors to PROJECT_PLAN §4 (Port/Device/Graph domain model), §7 (UI as a pure consumer), and the Epic-1
 params-vs-structure + `ScheduleSlot` decisions.
 

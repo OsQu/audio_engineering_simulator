@@ -658,15 +658,6 @@ pub fn build_patch_with_assets(
         }
     }
 
-    let identities = patch
-        .devices
-        .iter()
-        .map(|device| {
-            let nodes = devices[&device.id].nodes.clone();
-            (device.id.clone(), DeviceIdentity::new(device, nodes))
-        })
-        .collect();
-
     let mut scene = BuiltScene {
         schedule,
         params,
@@ -675,7 +666,7 @@ pub fn build_patch_with_assets(
         connection_losses,
         daw_nodes,
         descriptors: descs,
-        identities,
+        identities: handover::identities(patch, &devices),
     };
 
     // 6. Start every saved param at its value.

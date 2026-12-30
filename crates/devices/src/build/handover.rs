@@ -8,9 +8,10 @@
 //! An edit that would cut a take short is refused while planning, before anything changes.
 
 use super::BuiltScene;
-use crate::scene::{ConfigSetting, DeviceInstance};
+use crate::catalog::BuiltDevice;
+use crate::scene::{ConfigSetting, Patch};
 use engine::{Continuity, EventInputId, Handover, NodeId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// What makes a device the same device in the next scene, and the nodes it expanded into.
@@ -21,20 +22,31 @@ pub(super) struct DeviceIdentity {
 }
 
 impl DeviceIdentity {
-    pub(super) fn new(device: &DeviceInstance, nodes: Vec<NodeId>) -> Self {
-        Self {
-            type_id: device.type_id.clone(),
-            config: device.config.clone(),
-            nodes,
-        }
-    }
-
     /// Whether both describe the same build. The order settings are listed in doesn't matter.
     fn is_same_build(&self, other: &Self) -> bool {
         self.type_id == other.type_id
             && self.config.len() == other.config.len()
             && self.config.iter().all(|c| other.config.contains(c))
     }
+}
+
+/// Every device's identity, by scene id, once `built`.
+pub(super) fn identities(
+    patch: &Patch,
+    built: &BTreeMap<String, BuiltDevice>,
+) -> BTreeMap<String, DeviceIdentity> {
+    patch
+        .devices
+        .iter()
+        .map(|device| {
+            let identity = DeviceIdentity {
+                type_id: device.type_id.clone(),
+                config: device.config.clone(),
+                nodes: built[&device.id].nodes.clone(),
+            };
+            (device.id.clone(), identity)
+        })
+        .collect()
 }
 
 /// How much of the running scene the next one continues.

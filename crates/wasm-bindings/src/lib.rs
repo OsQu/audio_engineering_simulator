@@ -441,13 +441,20 @@ impl SceneEngine {
         self.retired = None;
     }
 
-    /// Install the queued scene if the output allows it now: at once when the swap is seamless,
-    /// otherwise when the fade has reached silence, which this starts. Runs on the audio thread.
+    /// Whether `swap` can go in without a jump that anyone hears: it is seamless, the fade has reached
+    /// silence, or nothing has been rendered yet (a context suspended since the start must not let the
+    /// outgoing scene sound when it resumes).
+    fn can_install(&self, swap: &Swap) -> bool {
+        swap.handover.is_seamless() || self.fade.is_silent() || self.blocks == 0
+    }
+
+    /// Install the queued scene if the output allows it now; otherwise fade out first. Runs on the
+    /// audio thread.
     fn advance_swap(&mut self) {
         let Some(mut swap) = self.pending.take() else {
             return;
         };
-        if !swap.handover.is_seamless() && !self.fade.is_silent() {
+        if !self.can_install(&swap) {
             self.fade.close();
             self.pending = Some(swap);
             return;
@@ -467,11 +474,10 @@ impl SceneEngine {
     /// The timestamp of a note played now: the block about to render, or the one after it if that one
     /// only fades the outgoing scene out. The note then reaches the scene that will sound it.
     fn next_note_time(&self) -> u64 {
-        let fading_out_first = !self.fade.is_silent()
-            && self
-                .pending
-                .as_ref()
-                .is_some_and(|swap| !swap.handover.is_seamless());
+        let fading_out_first = self
+            .pending
+            .as_ref()
+            .is_some_and(|swap| !self.can_install(swap));
         (self.blocks + u64::from(fading_out_first)) * BLOCK_LEN as u64
     }
 
@@ -1452,8 +1458,7 @@ mod tests {
         let live = engine.signal_path_latency_ms();
         assert!((live - 0.208_333).abs() < 1e-6, "got {live}");
 
-        engine.render_quantum(); // fades out
-        engine.render_quantum(); // installs
+        engine.render_quantum(); // nothing has sounded yet, so it installs at once
         assert!(engine.pending_signal_path_latency_ms().is_none());
         assert!((engine.signal_path_latency_ms() - 0.625).abs() < 1e-6);
     }
