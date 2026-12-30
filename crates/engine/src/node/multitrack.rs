@@ -144,6 +144,19 @@ impl MultitrackRecorder {
         &self.transport
     }
 
+    /// Continue the session of `previous`, a recorder with another track or send count: the transport
+    /// and every track both have, with its settings, fader and buffered audio in both directions.
+    /// Swaps in place, so it neither allocates nor frees.
+    pub fn take_over(&mut self, previous: &mut Self) {
+        self.transport = previous.transport;
+        swap_tracks(&mut self.input, &mut previous.input);
+        swap_tracks(&mut self.armed, &mut previous.armed);
+        swap_tracks(&mut self.monitoring, &mut previous.monitoring);
+        swap_tracks(&mut self.level, &mut previous.level);
+        swap_tracks(&mut self.inbound, &mut previous.inbound);
+        swap_tracks(&mut self.outbound, &mut previous.outbound);
+    }
+
     /// Drop every track's buffered playback: it was read ahead for a position the transport has left.
     fn clear_playback(&mut self) {
         for ring in &mut self.inbound {
@@ -206,6 +219,13 @@ impl MultitrackRecorder {
     /// Track `track`'s **record** ring — the host drains raw PCM bytes from it to a file on disk.
     pub fn record_ring_mut(&mut self, track: usize) -> Option<&mut ByteRing> {
         self.outbound.get_mut(track)
+    }
+}
+
+/// Swap the values of the tracks both sides have.
+fn swap_tracks<T>(a: &mut [T], b: &mut [T]) {
+    for (a, b) in a.iter_mut().zip(b) {
+        std::mem::swap(a, b);
     }
 }
 
@@ -284,6 +304,10 @@ impl Node for MultitrackRecorder {
     fn daw(&mut self) -> Option<&mut dyn DawControl> {
         Some(self)
     }
+
+    fn recorder(&mut self) -> Option<&mut MultitrackRecorder> {
+        Some(self)
+    }
 }
 
 /// The recorder **is** the DAW control surface: the host reaches its transport, per-track channel
@@ -310,6 +334,10 @@ impl DawControl for MultitrackRecorder {
     fn seek(&mut self, pos: u64) {
         self.transport.seek(pos);
         self.clear_playback();
+    }
+
+    fn is_capturing(&self, track: usize) -> bool {
+        self.transport.is_recording() && self.is_armed(track)
     }
 
     fn set_record_enabled(&mut self, on: bool) {

@@ -43,6 +43,10 @@ pub trait DawControl {
     /// buffered playback: it belongs to the old position. Captured audio stays.
     fn seek(&mut self, pos: u64);
 
+    /// Whether track `track` is capturing right now: armed, with the transport recording. `false` for a
+    /// bad track.
+    fn is_capturing(&self, track: usize) -> bool;
+
     /// Enable or disable recording, independently of rolling.
     fn set_record_enabled(&mut self, on: bool);
 

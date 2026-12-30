@@ -31,6 +31,16 @@ impl HumGen {
         }
     }
 
+    /// The tone's per-sample phase step and amplitude: everything but where in the cycle it is.
+    pub(super) fn tone(&self) -> (f64, f32) {
+        (self.dphase, self.amp)
+    }
+
+    /// Pick the cycle up where `previous` left it.
+    pub(super) fn continue_from(&mut self, previous: &Self) {
+        self.phase = previous.phase;
+    }
+
     /// Next hum sample, advancing the phase. Hot path: no allocation, no panic.
     #[inline]
     pub(super) fn step(&mut self) -> f32 {

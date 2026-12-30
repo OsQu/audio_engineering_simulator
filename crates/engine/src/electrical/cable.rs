@@ -138,6 +138,16 @@ impl OnePole {
         self.y = 0.0;
     }
 
+    /// The smoothing coefficient `a`, which fixes the corner at a given rate.
+    pub(crate) fn coefficient(&self) -> f64 {
+        self.a
+    }
+
+    /// Start from the charge `previous` holds, keeping this filter's own corner.
+    pub(crate) fn continue_from(&mut self, previous: &Self) {
+        self.y = previous.y;
+    }
+
     /// Process a block of voltage in place. Zero-alloc, panic-free, denormals flushed.
     pub fn process(&mut self, buf: &mut VoltageBuffer) {
         self.process_slice(buf.as_mut_slice());

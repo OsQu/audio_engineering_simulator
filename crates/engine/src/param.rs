@@ -104,6 +104,16 @@ impl Smoother {
         self.step = 0.0;
     }
 
+    /// Glide from where `previous` is now to this smoother's own target. With the same target, a glide
+    /// in progress goes on exactly as it was.
+    pub(crate) fn continue_from(&mut self, previous: &Self) {
+        let target = self.target;
+        self.current = previous.current;
+        self.target = previous.target;
+        self.step = previous.step;
+        self.set_target(target);
+    }
+
     /// The ramped value at sample offset `i` within the current block — `current + step·i`, never
     /// past the target. Hot path: a mul-add and a clamp branch (a no-op once settled, `step == 0`).
     #[inline]
@@ -273,7 +283,7 @@ impl ParamQueue {
 
     /// Drop all pending updates. Used when swapping schedules: a [`ParamHandle`] indexes the *old*
     /// schedule's smoother store, so a stale update must not apply to the new one (where the same index
-    /// could be a different param). The companion to [`EventQueue::clear`](crate::EventQueue::clear).
+    /// could be a different param). The new one already holds the value each param should have.
     pub fn clear(&mut self) {
         self.updates.clear();
     }

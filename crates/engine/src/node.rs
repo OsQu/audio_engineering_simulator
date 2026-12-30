@@ -218,6 +218,12 @@ pub trait Node {
         None
     }
 
+    /// This node as a [`MultitrackRecorder`], if it is one. A rebuilt recorder takes over its
+    /// predecessor's session through this, which needs both concrete types. Off the hot path.
+    fn recorder(&mut self) -> Option<&mut MultitrackRecorder> {
+        None
+    }
+
     /// Whether this is a **per-conductor** processor the compiler may replicate across the
     /// conductors of a balanced connection — one independent instance per leg, identical
     /// coefficients.

@@ -11,6 +11,7 @@
 //! producer to the audio-thread consumer. A genuinely lock-free shared-memory ring is not yet built; the queue's push/drain
 //! interface is what that would swap its internals beneath.
 
+use super::Handover;
 use crate::signal::EventMessage;
 
 /// An opaque handle to an **open** event input lane — an event-domain input port with no incoming
@@ -85,6 +86,19 @@ impl EventQueue {
     /// Drop all pending events.
     pub fn clear(&mut self) {
         self.events.clear();
+    }
+
+    /// Send the pending events on to the schedule that took over along `plan`, dropping those whose
+    /// input has no successor. Alloc-free.
+    pub fn follow(&mut self, plan: &Handover) {
+        self.events
+            .retain_mut(|e| match plan.event_target(e.target) {
+                Some(target) => {
+                    e.target = target;
+                    true
+                }
+                None => false,
+            });
     }
 
     /// Remove and yield every event due before absolute time `end` — the front prefix, since

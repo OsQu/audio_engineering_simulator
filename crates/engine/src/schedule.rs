@@ -51,11 +51,13 @@
 //! ([`CompileError::PhantomFanIn`]).
 
 mod events;
+mod handover;
 mod hum;
 mod latency;
 mod topo;
 
 pub use events::{EventInputId, EventQueue};
+pub use handover::{Continuity, Handover};
 
 use hum::HumGen;
 
@@ -310,6 +312,14 @@ enum Step {
     },
 }
 
+/// The solved phantom DC operating point at one output port that declares a load. Kept after `compile`
+/// so a node taken over from another schedule can be told its new wiring's truth.
+struct PhantomPoint {
+    node: usize,
+    port: usize,
+    volts: Volts,
+}
+
 /// An **open** event input — an event-domain input port with no incoming edge, so the external
 /// [`EventQueue`] may feed it. Records its `(node, port)` identity (for
 /// [`Schedule::event_input`] resolution) and its `lane` in `input_pool` (the delivery target).
@@ -335,6 +345,8 @@ pub struct Schedule {
     /// sort, so `steps` stays a strict DAG.
     delayed_steps: Vec<Step>,
     steps: Vec<Step>,
+    /// The phantom operating point of every output port that declares a load.
+    phantom: Vec<PhantomPoint>,
     /// Index into `output_pool` of the designated output tap.
     out_buf: usize,
     block_len: usize,
@@ -1051,6 +1063,7 @@ pub fn compile(
     //         An engaged supply facing a producer with no load declaration resolves nothing — the
     //         real-world "mostly harmless" case (48 V into a line output), simplified to a no-op.
     //         Single-edge resolution only: phantom does not propagate through intermediate nodes. ---
+    let mut phantom = Vec::new();
     for n in 0..node_count {
         for p in 0..nodes[n].outputs().len() {
             let Some(load) = nodes[n].phantom_load(p) else {
@@ -1076,6 +1089,11 @@ pub fn compile(
                 resolved = supply.terminal_volts(r_cable, load);
             }
             nodes[n].resolve_phantom(p, resolved);
+            phantom.push(PhantomPoint {
+                node: n,
+                port: p,
+                volts: resolved,
+            });
         }
     }
 
@@ -1135,6 +1153,7 @@ pub fn compile(
         output_pool,
         delayed_steps,
         steps,
+        phantom,
         out_buf,
         block_len,
         event_inputs,
