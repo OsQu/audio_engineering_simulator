@@ -13,7 +13,7 @@
               the impl merely counts and forwards to the System allocator"
 )]
 
-use devices::{ConfigSetting, Connection, DeviceInstance, ParamSetting, Patch, PortRef};
+use devices::{Carry, ConfigSetting, Connection, DeviceInstance, ParamSetting, Patch, PortRef};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use wasm_bindings::SceneEngine;
@@ -137,7 +137,7 @@ fn audio_thread_calls_neither_allocate_nor_free() {
 
     // --- Hot-swap install: the quantum that installs the queued scene moves the old one aside. ---
     engine
-        .queue_patch(&daw_patch())
+        .queue_patch(&daw_patch(), Carry::Unchanged)
         .expect("the replacement builds");
     engine.set_param("if", 205, 0.0); // a change while the scene waits is part of the install
     let (traffic, ()) = heap_traffic(|| engine.render_quantum());
@@ -155,6 +155,27 @@ fn audio_thread_calls_neither_allocate_nor_free() {
     let (traffic, ()) = heap_traffic(|| engine.transport_play("computer"));
     assert!(traffic.1 > 0, "the control call frees the retired scene");
     assert!(!engine.has_retired_scene());
+
+    // --- A swap that isn't seamless: a fade-out quantum, the install, and the fade back in. The
+    //     recorder is rebuilt with another track, and a note waits to follow its device. --------------
+    let mut edited = daw_patch();
+    edited.devices[2].config.push(ConfigSetting {
+        key: "track_count".into(),
+        value: 2.0,
+    });
+    for carry in [Carry::Unchanged, Carry::Nothing] {
+        engine.transport_stop("computer");
+        engine.queue_patch(&edited, carry).expect("the edit builds");
+        engine.note_on("synth", 69, 100);
+        let (traffic, ()) = heap_traffic(|| {
+            for _ in 0..4 {
+                engine.render_quantum();
+            }
+        });
+        assert_eq!(traffic, (0, 0), "a faded {carry:?} swap is heap-silent");
+        assert!(engine.has_retired_scene(), "it installed");
+    }
+    engine.transport_play("computer");
 
     // --- Record drain: arm a track, record a few quanta, drain into the engine's scratch. -------
     engine.transport_record_enable("computer", true);

@@ -13,20 +13,23 @@
 //! in this crate. It is **scene-driven**: built from a serialized [`Patch`] via the `devices` crate,
 //! controlled **generically by device id**, and **hot-swapped** to a new scene at a block boundary.
 
+mod swap_fade;
+
 use capture::Capture;
 use devices::{
-    AssetBuildError, BuildError, BuiltScene, Patch, SoundFontBankLibrary, build_patch_with_assets,
-    cable_types, descriptors,
+    AssetBuildError, BuildError, BuiltScene, Carry, Patch, SceneHandover, SoundFontBankLibrary,
+    TakeInProgress, build_patch_with_assets, cable_types, descriptors,
 };
 use engine::{
-    AnalogRate, EventMessage, EventQueue, MultitrackRecorder, ParamHandle, ParamQueue, SampleRate,
-    SoundFontBank, SoundFontError, VoltageBuffer,
+    AnalogRate, DawControl, EventMessage, EventQueue, MultitrackRecorder, ParamHandle, ParamQueue,
+    SampleRate, SoundFontBank, SoundFontError, VoltageBuffer,
 };
 use serde::{
     Deserialize,
     de::{Deserializer, SeqAccess, Visitor},
 };
 use std::fmt;
+use swap_fade::SwapFade;
 use wasm_bindgen::prelude::*;
 
 // --- Device catalog + scene ingress: the thin JS-value bridge over the `devices` crate. ----------
@@ -238,6 +241,34 @@ const PARAM_QUEUE_CAP: usize = 256;
 /// event drains the very next [`render_quantum`](SceneEngine::render_quantum) so it never fills.
 const EVENT_QUEUE_CAP: usize = 64;
 
+/// Why a replacement scene was refused. The live scene keeps running either way.
+#[derive(Debug)]
+pub enum LoadError {
+    /// The patch doesn't build.
+    Build(BuildError),
+    /// It builds, but swapping to it would cut a take short.
+    Recording(TakeInProgress),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Build(e) => write!(f, "build failed: {e}"),
+            Self::Recording(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// A scene and the plan by which it follows the live one. Once installed, it holds the scene it
+/// replaced (and the spent plan) until a message handler frees them.
+struct Swap {
+    scene: BuiltScene,
+    handover: SceneHandover,
+    carry: Carry,
+}
+
 /// The real-time engine surface: a scene built from a serialized
 /// [`Patch`] (via the `devices` crate) plus the implicit [`Capture`], driven **one AudioWorklet quantum
 /// at a time** with its captured host block exposed **zero-copy** to JS, **played and tweaked live**
@@ -267,14 +298,16 @@ pub struct SceneEngine {
     soundfonts: SoundFontBankLibrary,
     /// The live scene: compiled schedule + control resolution by device id.
     current: BuiltScene,
-    /// A scene built off-block by [`load_patch`](Self::load_patch), installed at the next
-    /// [`render_quantum`](Self::render_quantum) boundary.
-    pending: Option<BuiltScene>,
+    /// A scene built off-block by [`load_patch`](Self::load_patch), installed by
+    /// [`render_quantum`](Self::render_quantum) at a block boundary.
+    pending: Option<Swap>,
     /// The scene the last install replaced, still allocated. `render_quantum` runs inside the
     /// AudioWorklet's `process()` on the audio thread, so it only *moves* the old scene here; the next
     /// call that arrives from a message handler (`load_patch` or a control setter) frees it.
-    retired: Option<BuiltScene>,
+    retired: Option<Swap>,
     capture: Capture,
+    /// Hides the jump in the output when a swap isn't seamless.
+    fade: SwapFade,
     /// Pending control input, drained each `render_quantum` via `process_io`. Params are latest-wins
     /// target values; events are note-on/off stamped at the current block.
     params: ParamQueue,
@@ -330,6 +363,9 @@ impl SceneEngine {
 
         let capture = Capture::new(analog_rate, host_rate, FULL_SCALE_V);
         let host = vec![0.0_f32; capture.host_len(BLOCK_LEN)];
+        // The capture filter remembers twice its group delay of input.
+        let memory = 2.0 * capture.group_delay_samples() / capture.factor() as f64;
+        let fade = SwapFade::new(host.len(), memory.ceil() as usize + 1);
 
         Ok(Self {
             soundfonts,
@@ -337,6 +373,7 @@ impl SceneEngine {
             pending: None,
             retired: None,
             capture,
+            fade,
             params: ParamQueue::with_capacity(PARAM_QUEUE_CAP),
             events: EventQueue::with_capacity(EVENT_QUEUE_CAP),
             out: VoltageBuffer::zeros(BLOCK_LEN, analog_rate),
@@ -363,15 +400,31 @@ impl SceneEngine {
         )
     }
 
-    /// Build a replacement scene off-block and queue it for install at the next block boundary.
+    /// Build a replacement scene off-block and queue it for install. `carry` says whether it is an edit,
+    /// which leaves unchanged devices undisturbed, or another scene.
     ///
     /// # Errors
-    /// A [`BuildError`] if the patch can't be assembled or compiled (the live scene keeps running).
-    pub fn queue_patch(&mut self, patch: &Patch) -> Result<(), BuildError> {
+    /// A [`LoadError`] if the patch can't be assembled or compiled, or would cut a take short (the live
+    /// scene keeps running).
+    pub fn queue_patch(&mut self, patch: &Patch, carry: Carry) -> Result<(), LoadError> {
         // Free the previously retired scene first (we're off the render call), so at most three
         // scenes are ever alive: live, retired-until-now, and the one being built.
         self.release_retired();
-        self.pending = Some(Self::build_scene(patch, &self.soundfonts)?);
+        let mut scene = Self::build_scene(patch, &self.soundfonts).map_err(LoadError::Build)?;
+        // An edit made on top of a scene still waiting to start fresh starts fresh with it.
+        let carry = match &self.pending {
+            Some(waiting) if waiting.carry == Carry::Nothing => Carry::Nothing,
+            _ => carry,
+        };
+        let handover = self
+            .current
+            .plan_handover(&mut scene, carry)
+            .map_err(LoadError::Recording)?;
+        self.pending = Some(Swap {
+            scene,
+            handover,
+            carry,
+        });
         Ok(())
     }
 
@@ -386,6 +439,49 @@ impl SceneEngine {
     /// from `process()`.
     fn release_retired(&mut self) {
         self.retired = None;
+    }
+
+    /// Install the queued scene if the output allows it now: at once when the swap is seamless,
+    /// otherwise when the fade has reached silence, which this starts. Runs on the audio thread.
+    fn advance_swap(&mut self) {
+        let Some(mut swap) = self.pending.take() else {
+            return;
+        };
+        if !swap.handover.is_seamless() && !self.fade.is_silent() {
+            self.fade.close();
+            self.pending = Some(swap);
+            return;
+        }
+        swap.scene.take_over(&mut self.current, &swap.handover);
+        std::mem::swap(&mut self.current, &mut swap.scene);
+        // Knob targets are addressed to the old scene, and the new one already has their values. Notes
+        // still have to sound, so they follow their device.
+        self.params.clear();
+        self.events.follow(swap.handover.schedule());
+        self.fade.open();
+        // Park the old scene whole. `queue_patch` always empties `retired` before a new `pending`
+        // exists, so this assignment never drops a previous retiree here.
+        self.retired = Some(swap);
+    }
+
+    /// The timestamp of a note played now: the block about to render, or the one after it if that one
+    /// only fades the outgoing scene out. The note then reaches the scene that will sound it.
+    fn next_note_time(&self) -> u64 {
+        let fading_out_first = !self.fade.is_silent()
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|swap| !swap.handover.is_seamless());
+        (self.blocks + u64::from(fading_out_first)) * BLOCK_LEN as u64
+    }
+
+    /// The recorder a command for `device` should reach: the live one, or the queued scene's if the
+    /// live one won't survive the swap.
+    fn daw(&mut self, device: &str) -> Option<&mut dyn DawControl> {
+        match &mut self.pending {
+            Some(swap) if swap.handover.restarts_recorder(device) => swap.scene.daw(device),
+            _ => self.current.daw(device),
+        }
     }
 
     /// Whether a replaced scene is still parked, waiting for a message-handler call to free it.
@@ -428,47 +524,53 @@ impl SceneEngine {
     }
 
     /// Replace the running scene. Compiles the new `patch` **off-block** (here, between quanta) and
-    /// queues it; the swap installs at the next [`render_quantum`](Self::render_quantum) boundary,
-    /// which retires the old scene for the next call like this one to free. This is the structural-edit path — value-only knob changes go
-    /// through [`set_param`](Self::set_param) with no recompile.
+    /// queues it; [`render_quantum`](Self::render_quantum) installs it at a block boundary and retires
+    /// the old scene for the next call like this one to free. This is the structural-edit path —
+    /// value-only knob changes go through [`set_param`](Self::set_param) with no recompile.
+    ///
+    /// Devices the edit leaves alone go on undisturbed: held notes, transport, takes. With `fresh`, for
+    /// loading another scene or restarting this one, nothing carries over.
     ///
     /// # Errors
-    /// Throws with a legible message if the patch can't be parsed or built; the live scene keeps running.
-    pub fn load_patch(&mut self, patch: JsValue) -> Result<(), JsValue> {
+    /// Throws with a legible message if the patch can't be parsed or built, or if the swap would cut a
+    /// take short; the live scene keeps running.
+    pub fn load_patch(&mut self, patch: JsValue, fresh: bool) -> Result<(), JsValue> {
         let patch =
             parse_patch(patch).map_err(|e| JsValue::from_str(&format!("invalid patch: {e}")))?;
-        self.queue_patch(&patch)
-            .map_err(|e| JsValue::from_str(&format!("build failed: {e}")))
+        let carry = if fresh {
+            Carry::Nothing
+        } else {
+            Carry::Unchanged
+        };
+        self.queue_patch(&patch, carry)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// Render exactly one AudioWorklet quantum — one engine block (`BLOCK_LEN` analog samples) →
     /// `BLOCK_LEN / M` host samples — into the engine-owned host buffer.
     ///
-    /// First **installs a queued scene** if one is pending: swap it in at this block boundary, clear
-    /// the stale control queues (their handles index the old scene's stores). The new scene already sits
-    /// at its param values, including changes made while it waited (see
-    /// [`set_param`](Self::set_param)). The old scene is not dropped here — this runs on the audio thread —
-    /// but parked in `retired` for the next message-handler call to free. Then drains both control
-    /// lanes and renders one block. Zero-alloc and zero-free on every call, including the installing
-    /// one; read the result via [`out_ptr`](Self::out_ptr) / [`out_len`](Self::out_len).
+    /// First gives a queued scene the chance to install. One that continues the output seamlessly goes in
+    /// at once; for any other this block fades to silence and the next one installs it and fades back
+    /// in. Devices the edit left alone continue, as do the clock and any undelivered notes. The new
+    /// scene already sits at its param values, including changes made while it waited (see
+    /// [`set_param`](Self::set_param)). The old scene is not dropped here — this runs on the audio
+    /// thread — but parked in `retired` for the next message-handler call to free. Then drains both
+    /// control lanes and renders one block. Zero-alloc and zero-free on every call, including the
+    /// installing one; read the result via [`out_ptr`](Self::out_ptr) / [`out_len`](Self::out_len).
     pub fn render_quantum(&mut self) {
-        if let Some(next) = self.pending.take() {
-            // Park the old scene whole. `queue_patch` always empties `retired` before a new `pending` exists, so this
-            // assignment never drops a previous retiree here.
-            self.retired = Some(std::mem::replace(&mut self.current, next));
-            self.params.clear();
-            self.events.clear();
-            // The fresh schedule's event clock (`sample_pos`) restarts at 0, so the note-stamping clock
-            // must restart with it — `note_on` stamps `blocks * BLOCK_LEN`, which has to track the
-            // schedule's elapsed samples. Without this reset, a note after a deep-session swap lands
-            // tens of thousands of samples in the new schedule's future (a multi-second firing lag).
-            self.blocks = 0;
-        }
+        self.advance_swap();
         self.current
             .schedule_mut()
             .process_io(&mut self.out, &mut self.params, &mut self.events);
         self.capture.process(self.out.as_slice(), &mut self.host);
+        self.fade.apply(&mut self.host);
         self.blocks += 1;
+    }
+
+    /// Whether a queued scene is still waiting to be installed.
+    #[must_use]
+    pub fn has_pending_scene(&self) -> bool {
+        self.pending.is_some()
     }
 
     // --- Live control: generic, by device id — resolved through the live scene. --------------------
@@ -477,14 +579,13 @@ impl SceneEngine {
     /// the engine's `Smoother` de-zippers it — so *not* `AudioParam`). A no-op if the device/param is
     /// unknown, or if `value` isn't finite. Off the hot path — JS calls it on slider input.
     ///
-    /// While a replacement scene waits to install, the change goes to **that** scene: the next quantum
-    /// installs it before rendering, so the live scene won't be heard again. It hasn't sounded yet, so
-    /// it takes the value at once instead of gliding. With the audio context suspended this window
-    /// lasts until the user resumes.
+    /// While a replacement scene waits to install, the change goes to **that** scene: the live one has
+    /// at most a fade-out left. A device that carries over glides to the value once installed; a fresh
+    /// one starts at it. With the audio context suspended this window lasts until the user resumes.
     pub fn set_param(&mut self, device: &str, param_id: u32, value: f32) {
         self.release_retired();
         if let Some(pending) = &mut self.pending {
-            pending.reset_param(device, param_id, value);
+            pending.scene.reset_param(device, param_id, value);
             return;
         }
         // A param id may resolve to several handles — a device-level param group (e.g. the 8i6's
@@ -504,7 +605,7 @@ impl SceneEngine {
     pub fn note_on(&mut self, device: &str, note: u8, velocity: u8) {
         self.release_retired();
         if let Some(ev) = self.current.event_input(device) {
-            let when = self.blocks * BLOCK_LEN as u64;
+            let when = self.next_note_time();
             if !self
                 .events
                 .push(when, ev, EventMessage::NoteOn { note, velocity })
@@ -519,7 +620,7 @@ impl SceneEngine {
     pub fn note_off(&mut self, device: &str, note: u8) {
         self.release_retired();
         if let Some(ev) = self.current.event_input(device) {
-            let when = self.blocks * BLOCK_LEN as u64;
+            let when = self.next_note_time();
             if !self.events.push(when, ev, EventMessage::NoteOff { note }) {
                 self.event_drops = self.event_drops.saturating_add(1);
             }
@@ -583,7 +684,7 @@ impl SceneEngine {
     /// Returns the serializer error as a `JsValue` if serialization fails (it does not in practice).
     pub fn pending_device_descriptors(&self) -> Result<JsValue, JsValue> {
         match &self.pending {
-            Some(pending) => descriptors_to_js(pending),
+            Some(pending) => descriptors_to_js(&pending.scene),
             None => Ok(JsValue::NULL),
         }
     }
@@ -596,7 +697,7 @@ impl SceneEngine {
     pub fn pending_connection_losses(&self) -> Result<JsValue, JsValue> {
         match &self.pending {
             Some(pending) => {
-                serde_wasm_bindgen::to_value(pending.connection_losses()).map_err(Into::into)
+                serde_wasm_bindgen::to_value(pending.scene.connection_losses()).map_err(Into::into)
             }
             None => Ok(JsValue::NULL),
         }
@@ -607,13 +708,14 @@ impl SceneEngine {
     // These reach a recorder node's internal state (transport / faders / byte rings) — the state the
     // param/event/readout stores can't hold — through the live scene's `device → node → daw()`
     // resolver. Each is off the hot path (a host gesture between quanta); a device that isn't a DAW,
-    // or an out-of-range track, is a silent no-op (or a zero/empty read). Positions cross as `f64`
+    // or an out-of-range track, is a silent no-op (or a zero/empty read). While a queued scene waits,
+    // they reach the recorder that will still be there after it installs. Positions cross as `f64`
     // (exact to 2^53 samples — millennia at 48 kHz), converted to the transport's `u64` internally.
 
     /// Start (or resume) `device`'s transport rolling. No-op if `device` isn't a DAW.
     pub fn transport_play(&mut self, device: &str) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.play();
         }
     }
@@ -622,7 +724,7 @@ impl SceneEngine {
     /// buffered playback. No-op if `device` isn't a DAW.
     pub fn transport_stop(&mut self, device: &str) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.stop();
         }
     }
@@ -631,7 +733,7 @@ impl SceneEngine {
     /// when both hold — the overdub gate). No-op if `device` isn't a DAW.
     pub fn transport_record_enable(&mut self, device: &str, on: bool) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.set_record_enabled(on);
         }
     }
@@ -641,7 +743,7 @@ impl SceneEngine {
     /// DAW.
     pub fn transport_seek(&mut self, device: &str, pos: f64) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.seek(pos.max(0.0) as u64);
         }
     }
@@ -650,16 +752,14 @@ impl SceneEngine {
     /// drive the transport display.
     #[must_use]
     pub fn playhead(&mut self, device: &str) -> f64 {
-        self.current
-            .daw(device)
+        self.daw(device)
             .map_or(0.0, |daw| daw.transport().playhead() as f64)
     }
 
     /// Whether `device`'s transport is rolling (`false` if `device` isn't a DAW).
     #[must_use]
     pub fn is_rolling(&mut self, device: &str) -> bool {
-        self.current
-            .daw(device)
+        self.daw(device)
             .is_some_and(|daw| daw.transport().is_rolling())
     }
 
@@ -667,9 +767,17 @@ impl SceneEngine {
     /// isn't a DAW).
     #[must_use]
     pub fn is_recording(&mut self, device: &str) -> bool {
-        self.current
-            .daw(device)
+        self.daw(device)
             .is_some_and(|daw| daw.transport().is_recording())
+    }
+
+    /// The recorders, by device id, that the queued scene removes or starts over, or an empty list if none
+    /// is pending. Every other recorder keeps its transport, tracks and buffered audio.
+    #[must_use]
+    pub fn pending_restarted_recorders(&self) -> Vec<String> {
+        self.pending
+            .as_ref()
+            .map_or_else(Vec::new, |p| p.handover.restarted_recorders().to_vec())
     }
 
     /// `device`'s DAW track count — the valid `track` index range is `0..track_count` (0 if `device`
@@ -677,16 +785,14 @@ impl SceneEngine {
     /// structural edit (the `track_count` config → recompile).
     #[must_use]
     pub fn track_count(&mut self, device: &str) -> u32 {
-        self.current
-            .daw(device)
-            .map_or(0, |daw| daw.track_count() as u32)
+        self.daw(device).map_or(0, |daw| daw.track_count() as u32)
     }
 
     /// Assign track `track`'s record/monitor source to send lane `lane`. No-op if `device` isn't a
     /// DAW or the track is out of range.
     pub fn set_track_input(&mut self, device: &str, track: u32, lane: u32) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.set_track_input(track as usize, lane as usize);
         }
     }
@@ -695,7 +801,7 @@ impl SceneEngine {
     /// of range.
     pub fn set_track_armed(&mut self, device: &str, track: u32, armed: bool) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.set_track_armed(track as usize, armed);
         }
     }
@@ -704,7 +810,7 @@ impl SceneEngine {
     /// track is out of range.
     pub fn set_track_monitoring(&mut self, device: &str, track: u32, on: bool) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.set_track_monitoring(track as usize, on);
         }
     }
@@ -713,7 +819,7 @@ impl SceneEngine {
     /// if `device` isn't a DAW or the track is out of range.
     pub fn set_track_level(&mut self, device: &str, track: u32, level: f32) {
         self.release_retired();
-        if let Some(daw) = self.current.daw(device) {
+        if let Some(daw) = self.daw(device) {
             daw.set_track_level(track as usize, level);
         }
     }
@@ -723,8 +829,7 @@ impl SceneEngine {
     /// of range, or `device` isn't a DAW. The worklet calls this per block from OPFS read-ahead.
     pub fn feed_playback(&mut self, device: &str, track: u32, bytes: &[u8]) -> bool {
         self.release_retired();
-        self.current
-            .daw(device)
+        self.daw(device)
             .is_some_and(|daw| daw.feed_playback(track as usize, bytes))
     }
 
@@ -790,9 +895,12 @@ impl SceneEngine {
     /// [`pending_device_descriptors`](Self::pending_device_descriptors).
     #[must_use]
     pub fn pending_signal_path_latency_ms(&self) -> Option<f64> {
-        self.pending.as_ref().map(|p| self.latency_ms(p))
+        self.pending.as_ref().map(|p| self.latency_ms(&p.scene))
     }
 }
+
+#[cfg(test)]
+mod swap_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1063,7 +1171,7 @@ mod tests {
         // Patch B: canonical, but the synth's LEVEL (device param 0) saved at 0.
         let mut b = canonical_patch();
         b.devices[0].params = vec![ParamSetting { id: 0, value: 0.0 }];
-        engine.queue_patch(&b).expect("B builds");
+        engine.queue_patch(&b, Carry::Nothing).expect("B builds");
 
         engine.render_quantum(); // installs B at this boundary, already at LEVEL=0
         engine.note_on("synth", NOTE, 100); // resolves through B
@@ -1103,7 +1211,7 @@ mod tests {
     fn a_change_during_a_swap_reaches_the_new_scene() {
         let mut engine = SceneEngine::from_patch(&canonical_patch()).expect("builds");
         engine
-            .queue_patch(&patch_at_level(1.0))
+            .queue_patch(&patch_at_level(1.0), Carry::Nothing)
             .expect("replacement builds");
         engine.set_param("synth", 0, 0.7);
         engine.set_param("synth", 0, 0.0);
@@ -1120,7 +1228,9 @@ mod tests {
     #[test]
     fn live_changes_still_glide_after_a_swap() {
         let mut engine = SceneEngine::from_patch(&canonical_patch()).expect("builds");
-        engine.queue_patch(&canonical_patch()).expect("builds");
+        engine
+            .queue_patch(&canonical_patch(), Carry::Nothing)
+            .expect("builds");
         engine.render_quantum();
         engine.note_on("synth", NOTE, 100);
         let _ = peak_over(&mut engine, 32);
@@ -1206,19 +1316,18 @@ mod tests {
     }
 
     /// Regression: after a hot-swap **deep into a session**, a note must fire *promptly* on the fresh
-    /// schedule. The new schedule's event clock (`sample_pos`) restarts at 0 on install, so the
-    /// note-stamping clock (`blocks`) must restart with it — otherwise a note lands tens of thousands
-    /// of samples in the fresh schedule's future (the "multi-second lag after loading" bug). Renders
-    /// ~50 blocks first, so an un-reset `blocks` would defer the note far past the measured window.
+    /// schedule: the note-stamping clock and the schedule's must agree across the swap. Renders
+    /// ~50 blocks first, so a clock that restarted would defer the note far past the measured window.
     #[test]
     fn scene_engine_note_fires_promptly_after_deep_swap() {
         let mut engine = SceneEngine::from_patch(&canonical_patch()).expect("builds");
         let _ = peak_over(&mut engine, 50); // advance well past block 0
 
         engine
-            .queue_patch(&canonical_patch())
+            .queue_patch(&canonical_patch(), Carry::Nothing)
             .expect("reload builds");
-        engine.render_quantum(); // installs the fresh scene + resets the note clock
+        engine.render_quantum(); // fades out
+        engine.render_quantum(); // installs the fresh scene
         engine.note_on("synth", NOTE, 100);
 
         // Audible within a handful of blocks (past the FIR latency) — not delayed by the ~50 elapsed.
@@ -1235,7 +1344,7 @@ mod tests {
     fn scene_engine_reload_keeps_engine_alive() {
         let mut engine = SceneEngine::from_patch(&canonical_patch()).expect("builds");
         engine
-            .queue_patch(&canonical_patch())
+            .queue_patch(&canonical_patch(), Carry::Nothing)
             .expect("reload builds");
         engine.render_quantum(); // installs the fresh scene
         engine.note_on("synth", NOTE, 100);
@@ -1253,7 +1362,7 @@ mod tests {
         assert!(engine.soundfonts.get("tim_gm_6mb").is_some());
 
         engine
-            .queue_patch(&canonical_patch())
+            .queue_patch(&canonical_patch(), Carry::Nothing)
             .expect("a rebuild borrows the persistent cache");
         engine.render_quantum();
         assert!(
@@ -1333,7 +1442,9 @@ mod tests {
         let mut engine = SceneEngine::from_patch(&lone_synth).expect("builds");
         assert!(engine.pending_signal_path_latency_ms().is_none());
 
-        engine.queue_patch(&canonical_patch()).expect("builds");
+        engine
+            .queue_patch(&canonical_patch(), Carry::Nothing)
+            .expect("builds");
         let pending = engine
             .pending_signal_path_latency_ms()
             .expect("a scene is queued");
@@ -1341,7 +1452,8 @@ mod tests {
         let live = engine.signal_path_latency_ms();
         assert!((live - 0.208_333).abs() < 1e-6, "got {live}");
 
-        engine.render_quantum();
+        engine.render_quantum(); // fades out
+        engine.render_quantum(); // installs
         assert!(engine.pending_signal_path_latency_ms().is_none());
         assert!((engine.signal_path_latency_ms() - 0.625).abs() < 1e-6);
     }

@@ -16,6 +16,11 @@
 //! a port out of range, or an engine [`CompileError`] (domain mismatch, cycle, …) becomes a
 //! [`BuildError`] — never a panic. The caller (the worklet) turns that into a legible message.
 
+mod handover;
+
+pub use handover::{Carry, SceneHandover, TakeInProgress};
+
+use handover::DeviceIdentity;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -168,6 +173,8 @@ pub struct BuiltScene {
     /// built the device (so a config-driven face — the computer's `usb_sends`/`usb_returns` — reports
     /// its actual ports/params/readouts). The host reads these instead of re-describing each device.
     descriptors: BTreeMap<String, DeviceDescriptor>,
+    /// device id → what identifies the device across an edit, and its nodes.
+    identities: BTreeMap<String, DeviceIdentity>,
 }
 
 impl fmt::Debug for BuiltScene {
@@ -651,6 +658,15 @@ pub fn build_patch_with_assets(
         }
     }
 
+    let identities = patch
+        .devices
+        .iter()
+        .map(|device| {
+            let nodes = devices[&device.id].nodes.clone();
+            (device.id.clone(), DeviceIdentity::new(device, nodes))
+        })
+        .collect();
+
     let mut scene = BuiltScene {
         schedule,
         params,
@@ -659,6 +675,7 @@ pub fn build_patch_with_assets(
         connection_losses,
         daw_nodes,
         descriptors: descs,
+        identities,
     };
 
     // 6. Start every saved param at its value.
