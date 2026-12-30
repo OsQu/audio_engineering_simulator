@@ -86,38 +86,104 @@ pub fn kaiser_beta(stopband_db: f64) -> f64 {
     }
 }
 
+/// The last `len` samples pushed, readable as one contiguous slice.
+///
+/// Each sample is stored twice, `len` apart, so some run of `len` slots always holds the whole
+/// window in time order. The dot product then has no wrap-around to test for on every tap.
+struct History {
+    /// `2 · len` slots; the two halves are copies.
+    slots: Vec<f32>,
+    /// Next write position in the first half, which is also where the window starts.
+    pos: usize,
+}
+
+impl History {
+    fn new(len: usize) -> Self {
+        Self {
+            slots: vec![0.0; 2 * len],
+            pos: 0,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.slots.len() / 2
+    }
+
+    fn push(&mut self, x: f32) {
+        let len = self.len();
+        self.slots[self.pos] = x;
+        self.slots[self.pos + len] = x;
+        self.pos += 1;
+        if self.pos == len {
+            self.pos = 0;
+        }
+    }
+
+    /// The last `len` samples, oldest first.
+    fn window(&self) -> &[f32] {
+        &self.slots[self.pos..self.pos + self.len()]
+    }
+
+    fn reset(&mut self) {
+        self.slots.fill(0.0);
+        self.pos = 0;
+    }
+}
+
+/// Dot product of two equally long slices, accumulated in `f64`. Eight independent running sums let
+/// the compiler vectorize it; one sum would force the additions into sequence.
+fn dot(a: &[f32], b: &[f32]) -> f64 {
+    const LANES: usize = 8;
+    let (a_chunks, b_chunks) = (a.chunks_exact(LANES), b.chunks_exact(LANES));
+    let tail: f64 = a_chunks
+        .remainder()
+        .iter()
+        .zip(b_chunks.remainder())
+        .map(|(&x, &y)| f64::from(x) * f64::from(y))
+        .sum();
+    let mut sums = [0.0_f64; LANES];
+    for (xs, ys) in a_chunks.zip(b_chunks) {
+        for ((sum, &x), &y) in sums.iter_mut().zip(xs).zip(ys) {
+            *sum += f64::from(x) * f64::from(y);
+        }
+    }
+    tail + sums.iter().sum::<f64>()
+}
+
+/// `y`, or zero if it is subnormal.
+fn flush_denormal(y: f32) -> f32 {
+    if y.is_subnormal() { 0.0 } else { y }
+}
+
 /// A **decimating** linear-phase FIR low-pass: consumes `factor` input samples per output sample,
-/// band-limiting to the decimated Nyquist first so nothing folds back.
+/// band-limiting around the decimated Nyquist first, so that little folds back.
 ///
 /// It computes **one length-`L` dot product per retained output** — the polyphase decimation
-/// saving (the `factor − 1` discarded outputs are never computed), without the explicit phase-bank
-/// reorganization (a later micro-optimization that doesn't change the result). The tap history is a
-/// ring buffer carried across blocks; [`process`](Self::process) is zero-allocation and panic-free.
+/// saving: the `factor − 1` discarded outputs are never computed. The tap history carries across
+/// blocks; [`process`](Self::process) is zero-allocation and panic-free.
 pub struct Decimator {
-    /// Symmetric windowed-sinc taps; `taps[k]` weights the input `k` samples before the newest.
+    /// The taps in time order, oldest input first, to line up with [`History::window`].
     taps: Vec<f32>,
-    /// Ring buffer of the last `taps.len()` inputs.
-    history: Vec<f32>,
-    /// Next write position in `history`.
-    pos: usize,
+    /// The last `taps.len()` inputs.
+    history: History,
     /// Decimation factor `M`: inputs consumed per output produced.
     factor: usize,
 }
 
 impl Decimator {
-    /// Build a decimator from explicit `taps` and decimation `factor`.
+    /// Build a decimator from explicit `taps` and decimation `factor`; `taps[k]` weights the input
+    /// `k` samples before the newest.
     ///
     /// # Panics
     /// Panics if `taps` is empty or `factor == 0`.
     #[must_use]
-    pub fn new(taps: Vec<f32>, factor: usize) -> Self {
+    pub fn new(mut taps: Vec<f32>, factor: usize) -> Self {
         assert!(!taps.is_empty(), "a decimator needs at least one tap");
         assert!(factor >= 1, "decimation factor must be >= 1");
-        let len = taps.len();
+        taps.reverse();
         Self {
+            history: History::new(taps.len()),
             taps,
-            history: vec![0.0; len],
-            pos: 0,
             factor,
         }
     }
@@ -146,35 +212,19 @@ impl Decimator {
 
     /// Clear the tap history (zeroed state), as at the start of a fresh run.
     pub fn reset(&mut self) {
-        self.history.iter_mut().for_each(|h| *h = 0.0);
-        self.pos = 0;
+        self.history.reset();
     }
 
     /// Decimate `input` into `output`, where `input.len() == output.len() * factor`. Hot path:
     /// no allocation, no panic; the per-output convolution accumulates in `f64` and flushes a
     /// denormal result to zero.
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        let len = self.taps.len();
-        let mut oi = 0;
-        for (i, &x) in input.iter().enumerate() {
-            self.history[self.pos] = x;
-            self.pos += 1;
-            if self.pos == len {
-                self.pos = 0;
+        for (chunk, out) in input.chunks_exact(self.factor).zip(output) {
+            for &x in chunk {
+                self.history.push(x);
             }
-            // Retain one output every `factor` inputs; only these cost a dot product (polyphase).
-            if (i + 1).is_multiple_of(self.factor) && oi < output.len() {
-                let mut acc = 0.0_f64;
-                // Newest input sits at pos−1; taps[k] weights the input k samples back.
-                let mut idx = if self.pos == 0 { len - 1 } else { self.pos - 1 };
-                for &tap in &self.taps {
-                    acc += f64::from(tap) * f64::from(self.history[idx]);
-                    idx = if idx == 0 { len - 1 } else { idx - 1 };
-                }
-                let y = acc as f32;
-                output[oi] = if y != 0.0 && !y.is_normal() { 0.0 } else { y };
-                oi += 1;
-            }
+            // Only the retained output costs a dot product (polyphase).
+            *out = flush_denormal(dot(&self.taps, self.history.window()) as f32);
         }
     }
 }
@@ -189,15 +239,15 @@ impl Decimator {
 /// Because the inserted zeros contribute nothing, only the nonzero inputs are ever multiplied —
 /// the same saving as the decimator, from the other side. To undo the `1/factor` energy loss of
 /// zero-stuffing, the taps are scaled by `factor` so the passband gain is unity. The input
-/// history is a ring buffer carried across blocks; [`process`](Self::process) is zero-allocation
-/// and panic-free.
+/// history carries across blocks; [`process`](Self::process) is zero-allocation and panic-free.
 pub struct Interpolator {
-    /// Windowed-sinc taps, scaled by `factor` for unity passband gain after zero-stuffing.
-    taps: Vec<f32>,
-    /// Ring buffer of the last `ceil(taps.len() / factor)` input samples.
-    history: Vec<f32>,
-    /// Next write position in `history`.
-    pos: usize,
+    /// The `factor` polyphase sub-filters back to back, each `ceil(num_taps / factor)` long, in
+    /// time order (oldest input first) and zero-padded where the kernel runs out.
+    phases: Vec<f32>,
+    /// Kernel length, before splitting into phases.
+    num_taps: usize,
+    /// The last `ceil(num_taps / factor)` input samples — all one phase reaches.
+    history: History,
     /// Interpolation factor `M`: outputs produced per input consumed.
     factor: usize,
 }
@@ -208,15 +258,21 @@ impl Interpolator {
     /// # Panics
     /// Panics if `taps` is empty or `factor == 0`.
     #[must_use]
-    pub fn new(taps: Vec<f32>, factor: usize) -> Self {
+    pub fn new(taps: &[f32], factor: usize) -> Self {
         assert!(!taps.is_empty(), "an interpolator needs at least one tap");
         assert!(factor >= 1, "interpolation factor must be >= 1");
-        // History need only span the taps one phase reaches: ceil(L / factor) input samples.
-        let span = taps.len().div_ceil(factor);
+        let num_taps = taps.len();
+        let span = num_taps.div_ceil(factor);
+        // Phase `p` holds taps p, p+M, p+2M, …; the k-th of them weights the input k samples back.
+        let mut phases = vec![0.0; span * factor];
+        for (t, &tap) in taps.iter().enumerate() {
+            let (p, k) = (t % factor, t / factor);
+            phases[p * span + (span - 1 - k)] = tap;
+        }
         Self {
-            taps,
-            history: vec![0.0; span],
-            pos: 0,
+            phases,
+            num_taps,
+            history: History::new(span),
             factor,
         }
     }
@@ -232,7 +288,7 @@ impl Interpolator {
         for tap in &mut taps {
             *tap *= gain;
         }
-        Self::new(taps, factor)
+        Self::new(&taps, factor)
     }
 
     /// The interpolation factor `M`.
@@ -245,50 +301,24 @@ impl Interpolator {
     /// analog-rate samples: the latency the reconstruction adds. Off the hot path.
     #[must_use]
     pub fn group_delay(&self) -> f64 {
-        (self.taps.len() - 1) as f64 / 2.0
+        (self.num_taps - 1) as f64 / 2.0
     }
 
     /// Clear the input history (zeroed state), as at the start of a fresh run.
     pub fn reset(&mut self) {
-        self.history.iter_mut().for_each(|h| *h = 0.0);
-        self.pos = 0;
+        self.history.reset();
     }
 
     /// Interpolate `input` into `output`, where `output.len() == input.len() * factor`. Hot path:
     /// no allocation, no panic; each output phase accumulates in `f64` and flushes a denormal
     /// result to zero.
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        let len = self.taps.len();
-        let factor = self.factor;
         let span = self.history.len();
-        let mut oi = 0;
-        for &x in input {
-            self.history[self.pos] = x;
-            self.pos += 1;
-            if self.pos == span {
-                self.pos = 0;
-            }
-            let newest = if self.pos == 0 {
-                span - 1
-            } else {
-                self.pos - 1
-            };
-            // Emit the `factor` output phases for this input; phase `p` uses taps p, p+M, p+2M, …
-            for p in 0..factor {
-                if oi >= output.len() {
-                    return;
-                }
-                let mut acc = 0.0_f64;
-                let mut idx = newest;
-                let mut t = p;
-                while t < len {
-                    acc += f64::from(self.taps[t]) * f64::from(self.history[idx]);
-                    idx = if idx == 0 { span - 1 } else { idx - 1 };
-                    t += factor;
-                }
-                let y = acc as f32;
-                output[oi] = if y != 0.0 && !y.is_normal() { 0.0 } else { y };
-                oi += 1;
+        for (&x, outs) in input.iter().zip(output.chunks_mut(self.factor)) {
+            self.history.push(x);
+            let window = self.history.window();
+            for (phase, out) in self.phases.chunks_exact(span).zip(outs) {
+                *out = flush_denormal(dot(phase, window) as f32);
             }
         }
     }
@@ -334,6 +364,59 @@ mod tests {
         // Normalized to unity DC gain ⇒ taps sum to 1.
         let sum: f64 = taps.iter().map(|&t| f64::from(t)).sum();
         assert_relative_eq!(sum, 1.0, epsilon = 1e-6);
+    }
+
+    /// Kernel and signal with no symmetry, so a reversed or shifted tap order can't pass.
+    fn asymmetric(len: usize, seed: usize) -> Vec<f32> {
+        (0..len)
+            .map(|n| ((n * 37 + seed) % 101) as f32 / 101.0 - 0.3)
+            .collect()
+    }
+
+    /// `y[n] = Σ taps[k] · x[n − k]`, straight from the definition.
+    fn convolve_at(taps: &[f32], x: &[f32], n: usize) -> f64 {
+        (0..taps.len().min(n + 1))
+            .map(|k| f64::from(taps[k]) * f64::from(x[n - k]))
+            .sum()
+    }
+
+    #[test]
+    fn decimator_matches_direct_convolution_across_blocks() {
+        for num_taps in [1, 5, 8, 33] {
+            let taps = asymmetric(num_taps, 11);
+            let x = asymmetric(30 * M, 5);
+            let mut dec = Decimator::new(taps.clone(), M);
+            let out: Vec<f32> = x
+                .chunks(3 * M)
+                .flat_map(|b| decimate(&mut dec, b))
+                .collect();
+            for (i, &y) in out.iter().enumerate() {
+                let expected = convolve_at(&taps, &x, i * M + M - 1);
+                assert_relative_eq!(f64::from(y), expected, epsilon = 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn interpolator_matches_direct_convolution_across_blocks() {
+        // Shorter than one phase set, a whole number of them, and one tap over.
+        for num_taps in [5, 32, 33] {
+            let taps = asymmetric(num_taps, 11);
+            let x = asymmetric(30, 5);
+            let mut stuffed = vec![0.0; x.len() * M];
+            for (slot, &v) in stuffed.iter_mut().step_by(M).zip(&x) {
+                *slot = v;
+            }
+            let mut interp = Interpolator::new(&taps, M);
+            let out: Vec<f32> = x
+                .chunks(3)
+                .flat_map(|b| interpolate(&mut interp, b))
+                .collect();
+            for (n, &y) in out.iter().enumerate() {
+                let expected = convolve_at(&taps, &stuffed, n);
+                assert_relative_eq!(f64::from(y), expected, epsilon = 1e-5);
+            }
+        }
     }
 
     #[test]
