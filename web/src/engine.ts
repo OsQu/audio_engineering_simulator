@@ -26,7 +26,15 @@ export type ControlMessage =
   | { type: "param"; device: string; paramId: number; value: number }
   | { type: "noteOn"; device: string; note: number; velocity: number }
   | { type: "noteOff"; device: string; note: number }
-  | { type: "loadPatch"; requestId?: number; transaction?: TopologyRequestMetadata; patch: Patch }
+  /** Replace the scene. An edit leaves the devices it doesn't touch undisturbed; `fresh` (loading or
+   *  restarting a scene) carries nothing over. */
+  | {
+      type: "loadPatch";
+      requestId?: number;
+      transaction?: TopologyRequestMetadata;
+      patch: Patch;
+      fresh?: boolean;
+    }
   // --- DAW transport + tracks (a `computer` device) ---
   | { type: "transport"; device: string; action: "play" | "stop" | "recordOn" | "recordOff" }
   /** Jump the playhead, dropping buffered playback, and refill the rings with `preroll` (the audio from
@@ -114,6 +122,8 @@ export type TopologyAcceptedMessage = {
 export type TopologyInstalledMessage = {
   type: "topologyInstalled";
   transaction: TopologyRequestMetadata;
+  /** Device ids of the recorders that are gone or start over; every other one carried on. */
+  restartedRecorders: string[];
 };
 export type TopologyRejectedMessage = {
   type: "topologyRejected";
@@ -210,7 +220,10 @@ export interface EngineHandlers {
   onTopologyAccepted?: (transaction: TopologyRequestMetadata, derived: SceneDerived) => void;
   onTopologyRejected?: (transaction: TopologyRequestMetadata, message: string) => void;
   /** The queued structural request installed; engine-derived data has been refreshed. */
-  onTopologyInstalled?: (transaction: TopologyRequestMetadata) => void;
+  onTopologyInstalled?: (
+    transaction: TopologyRequestMetadata,
+    restartedRecorders: string[],
+  ) => void;
   /** Live DAW transport states (~47×/s) — playhead + rolling/recording per DAW device. Optional. */
   onTransports?: (states: TransportState[]) => void;
   /** A track began capturing: open its take file with the placeholder `header`. Optional. */
@@ -356,7 +369,8 @@ export async function startEngine(
       const m = d as TopologyRejectedMessage;
       handlers.onTopologyRejected?.(m.transaction, m.message);
     } else if (d?.type === "topologyInstalled") {
-      handlers.onTopologyInstalled?.((d as TopologyInstalledMessage).transaction);
+      const m = d as TopologyInstalledMessage;
+      handlers.onTopologyInstalled?.(m.transaction, m.restartedRecorders);
     } else if (d?.type === "protocolMismatch") {
       const m = d as ProtocolMismatchMessage;
       handlers.onStatus(`topology protocol mismatch: UI ${m.actual}, worklet ${m.expected}`);

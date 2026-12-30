@@ -90,6 +90,8 @@ export type EditResult = { kind: "accepted" } | { kind: "rejected"; message: str
  *  recovery, so whoever proposed it hears the result however it was finally delivered. */
 interface StructuralEdit {
   apply: (scene: Scene) => void;
+  /** Another scene, or a restart of this one: the engine carries nothing over. */
+  fresh?: boolean;
   settled?: (result: EditResult) => void;
 }
 
@@ -283,14 +285,17 @@ export class SceneSession {
     edit: (scene: Scene) => void,
     settled?: (result: EditResult) => void,
   ): boolean {
+    return this.#propose(label, { apply: edit, settled });
+  }
+
+  #propose(label: string, payload: StructuralEdit): boolean {
     const send = this.send;
     if (!send) {
       this.reportFailure(label, "the engine isn't running yet");
       return false;
     }
     const candidate = structuredClone($state.snapshot(this.scene));
-    edit(candidate);
-    const payload: StructuralEdit = { apply: edit, settled };
+    payload.apply(candidate);
     const proposal: TopologyProposal = { label, delta: { kind: "scene-topology", payload } };
     const result = submit(this.topology, proposal, Date.now());
     this.topology = result.state;
@@ -299,7 +304,8 @@ export class SceneSession {
       return false;
     }
     this.editFailure = null;
-    send({ type: "loadPatch", transaction: result.request, patch: candidate.patch });
+    const { fresh } = payload;
+    send({ type: "loadPatch", transaction: result.request, patch: candidate.patch, fresh });
     this.status = `applying ${label}…`;
     this.#armTopologyDeadline();
     return true;
@@ -310,12 +316,14 @@ export class SceneSession {
     return this.proposeTopology("patch change", (scene) => Object.assign(scene, candidate));
   }
 
+  /** Load `candidate` as the scene. Everything starts fresh, transports at the start. */
   replaceTopology(
     label: string,
     candidate: Scene,
     settled?: (result: EditResult) => void,
   ): boolean {
-    return this.proposeTopology(label, (scene) => Object.assign(scene, candidate), settled);
+    const apply = (scene: Scene) => Object.assign(scene, candidate);
+    return this.#propose(label, { apply, settled, fresh: true });
   }
 
   /** Temporary producer bridge: even legacy callers now use the acknowledged transaction channel. */
@@ -387,8 +395,9 @@ export class SceneSession {
     // Rebuild from the latest accepted scene (therefore retaining runtime/UI edits), then replay the
     // retained scoped proposal into that detached candidate.
     const candidate = structuredClone($state.snapshot(this.scene));
-    (result.request.delta.payload as StructuralEdit).apply(candidate);
-    this.send({ type: "loadPatch", transaction: result.request, patch: candidate.patch });
+    const { apply, fresh } = result.request.delta.payload as StructuralEdit;
+    apply(candidate);
+    this.send({ type: "loadPatch", transaction: result.request, patch: candidate.patch, fresh });
     this.status = "recovering topology…";
     this.#armTopologyDeadline();
   }
@@ -396,8 +405,7 @@ export class SceneSession {
   retryTopology(): void {
     if (this.topology.outcome.kind !== "rejected") return;
     const { label, delta } = this.topology.outcome.request;
-    const { apply, settled } = delta.payload as StructuralEdit;
-    this.proposeTopology(label, apply, settled);
+    this.#propose(label, delta.payload as StructuralEdit);
   }
 
   // The current value of a device-local param (live override else descriptor default), bound to the map.
@@ -611,7 +619,7 @@ export class SceneSession {
   }
 
   reload(): void {
-    this.proposeTopology("reload scene", () => {});
+    this.#propose("reload scene", { apply: () => {}, fresh: true });
   }
 
   // Bring the engine up: instantiate the worklet with the current patch + monitor volume, wire the
@@ -649,8 +657,9 @@ export class SceneSession {
           onLosses: (l) => {
             this.losses = l;
             // `losses` is re-sent once from inside the quantum that installs a hot-swapped scene, so this
-            // is the "swap landed" signal. Re-apply the track model *here* (not in hotSwap) — the fresh
-            // recorder is now live, so arm/monitor/input/level land on it instead of the outgoing one.
+            // is the "swap landed" signal. Re-apply the track model *here* (not in hotSwap): a fresh
+            // recorder is now live, so arm/monitor/input/level land on it instead of the outgoing one. One
+            // that carried on already has these values.
             this.applyTrackState();
           },
           onDeviceDescriptors: (deviceDescriptors) => {
@@ -663,8 +672,8 @@ export class SceneSession {
             this.receiveTopology("accepted", transaction, { derived }),
           onTopologyRejected: (transaction, message) =>
             this.receiveTopology("rejected", transaction, { message }),
-          onTopologyInstalled: () => {
-            this.#daw?.recordersReplaced();
+          onTopologyInstalled: (_transaction, restartedRecorders) => {
+            this.#daw?.recordersRestarted(restartedRecorders);
             this.applyTrackState();
             this.#refreshAllWaveforms();
             this.status = "topology installed";

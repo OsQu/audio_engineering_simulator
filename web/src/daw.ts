@@ -165,12 +165,13 @@ export class DawController {
     }
   }
 
-  /** Forget every rolling transport: a scene swap replaced the recorders with fresh ones, stopped at the
-   *  start. A play that is still loading goes ahead, on the new recorder. */
-  recordersReplaced(): void {
-    this.#parked.clear();
-    for (const [device, playback] of this.#playing) {
-      if (playback.streams) this.#playing.delete(device);
+  /** Forget the rolling transports of `devices`: a scene swap removed their recorders or replaced them
+   *  with fresh ones, stopped at the start. A play that is still loading goes ahead, on the new
+   *  recorder. Every other recorder carried on, and so does its playback. */
+  recordersRestarted(devices: readonly string[]): void {
+    for (const device of devices) {
+      this.#parked.delete(device);
+      if (this.#playing.get(device)?.streams) this.#playing.delete(device);
     }
   }
 

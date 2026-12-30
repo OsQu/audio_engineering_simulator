@@ -27,7 +27,7 @@ const RECORD_DRAIN_EVERY = 4;
 
 // Kept in lockstep with src/topology-protocol.ts. This file is concatenated into a standalone
 // worklet bundle, so it cannot import the UI module at runtime.
-const TOPOLOGY_PROTOCOL_VERSION = 2;
+const TOPOLOGY_PROTOCOL_VERSION = 3;
 const TOPOLOGY_BUILD_VERSION = "topology-transactions-v1";
 
 class SceneProcessor extends AudioWorkletProcessor {
@@ -105,7 +105,7 @@ class SceneProcessor extends AudioWorkletProcessor {
       // them onto the engine, which only enqueues (latest-wins target / timestamped event), applied by
       // the next render_quantum's process_io drain — so this is off the hot path. A `loadPatch` builds a
       // new scene off-block (the compile happens here, between quanta) and queues it; render_quantum
-      // installs it at the next block boundary.
+      // installs it at a block boundary, after a one-quantum fade-out if the output would jump.
       this.port.onmessage = (e) => {
         const d = e.data;
         if (!this.ready || !d) return;
@@ -165,14 +165,21 @@ class SceneProcessor extends AudioWorkletProcessor {
                 });
                 break;
               }
-              this.engine.load_patch(d.patch); // throws on a bad patch; the live scene keeps running
+              // Save what a take that just ended still has buffered: its recorder may be about to go.
+              this.drainRecords();
+              // Throws on a bad patch, or one that would cut a take short; the live scene keeps running.
+              this.engine.load_patch(d.patch, d.fresh === true);
               this.deviceIds = d.patch.devices.map((dev) => dev.id); // for the DAW drain/report loop
               // The new scene's connection losses go live at the next render_quantum swap; flag a
               // post-swap re-send so the page's static readouts (cable inspector / levels panel) refresh.
               this.lossesDirty = true;
               // The queued scene's per-instance descriptors (by device id), described once at build.
               const deviceDescriptors = this.engine.pending_device_descriptors();
-              this.pendingPatchInstall = { transaction, deviceDescriptors };
+              this.pendingPatchInstall = {
+                transaction,
+                deviceDescriptors,
+                restartedRecorders: this.engine.pending_restarted_recorders(),
+              };
               if (transaction) {
                 // The page adopts the scene on acceptance, so what it derives from the engine ships
                 // here too: the install waits for a render quantum, and a suspended context has none.
@@ -231,6 +238,48 @@ class SceneProcessor extends AudioWorkletProcessor {
     }
   }
 
+  // DAW record drain + take lifecycle: hand each capturing track's freshly-recorded PCM to the host to
+  // append to its take file, bracketed by recordStarted/recordStopped so the host opens the file with a
+  // placeholder WAV header and finalizes it with the true length — the sim owns the format (the worklet
+  // builds the headers via `wav_header`); the host is dumb byte storage. The record rings only hold
+  // bytes while a track is capturing, so idle tracks (and non-DAW devices) drain nothing. Bytes and
+  // headers are transferred, not copied. A track "is capturing" iff it appears in `this.capturing`.
+  drainRecords() {
+    for (const device of this.deviceIds) {
+      const tracks = this.engine.track_count(device);
+      if (tracks === 0) continue; // not a DAW
+      const recording = this.engine.is_recording(device);
+      for (let t = 0; t < tracks; t++) this.drainTrack(device, t, recording);
+    }
+  }
+
+  drainTrack(device, track, recording) {
+    const key = `${device}:${track}`;
+    // The engine drains into its own pre-sized scratch (no Rust allocation on this thread);
+    // copy the bytes out of wasm memory only when there are some, to transfer to the page.
+    const n = this.engine.drain_record(device, track);
+    if (n > 0) {
+      const bytes = new Uint8Array(this.memory.buffer, this.engine.record_ptr(), n).slice();
+      if (!this.capturing.has(key)) {
+        // First bytes since idle → open the take file with a placeholder (length-0) header.
+        this.capturing.set(key, 0);
+        this.postHeader("recordStarted", device, track, 0);
+      }
+      this.capturing.set(key, this.capturing.get(key) + bytes.length);
+      this.port.postMessage({ type: "recorded", device, track, bytes }, [bytes.buffer]);
+    } else if (this.capturing.has(key) && !recording) {
+      // Ring drained and the device is no longer recording → finalize with the true-length header.
+      const dataBytes = this.capturing.get(key);
+      this.capturing.delete(key);
+      this.postHeader("recordStopped", device, track, dataBytes);
+    }
+  }
+
+  postHeader(type, device, track, dataBytes) {
+    const header = wasm_bindgen.wav_header(this.wavRate, 1, dataBytes);
+    this.port.postMessage({ type, device, track, header }, [header.buffer]);
+  }
+
   process(_inputs, outputs) {
     if (!this.ready) return true; // emit silence until the engine is initialized; stay alive
 
@@ -273,46 +322,7 @@ class SceneProcessor extends AudioWorkletProcessor {
       this.port.postMessage({ type: "readouts", readings: this.engine.readouts() });
     }
 
-    // DAW record drain + take lifecycle: hand each capturing track's freshly-recorded PCM to the host to
-    // append to its take file, bracketed by recordStarted/recordStopped so the host opens the file with a
-    // placeholder WAV header and finalizes it with the true length — the sim owns the format (the worklet
-    // builds the headers via `wav_header`); the host is dumb byte storage. The record rings only hold
-    // bytes while a track is capturing, so idle tracks (and non-DAW devices) drain nothing. Bytes and
-    // headers are transferred, not copied. A track "is capturing" iff it appears in `this.capturing`.
-    if (this.quanta % RECORD_DRAIN_EVERY === 0) {
-      for (const device of this.deviceIds) {
-        const tracks = this.engine.track_count(device);
-        if (tracks === 0) continue; // not a DAW
-        const recording = this.engine.is_recording(device);
-        for (let t = 0; t < tracks; t++) {
-          const key = `${device}:${t}`;
-          // The engine drains into its own pre-sized scratch (no Rust allocation on this thread);
-          // copy the bytes out of wasm memory only when there are some, to transfer to the page.
-          const n = this.engine.drain_record(device, t);
-          if (n > 0) {
-            const bytes = new Uint8Array(this.memory.buffer, this.engine.record_ptr(), n).slice();
-            if (!this.capturing.has(key)) {
-              // First bytes since idle → open the take file with a placeholder (length-0) header.
-              this.capturing.set(key, 0);
-              const header = wasm_bindgen.wav_header(this.wavRate, 1, 0);
-              this.port.postMessage({ type: "recordStarted", device, track: t, header }, [
-                header.buffer,
-              ]);
-            }
-            this.capturing.set(key, this.capturing.get(key) + bytes.length);
-            this.port.postMessage({ type: "recorded", device, track: t, bytes }, [bytes.buffer]);
-          } else if (this.capturing.has(key) && !recording) {
-            // Ring drained and the device is no longer recording → finalize with the true-length header.
-            const dataBytes = this.capturing.get(key);
-            this.capturing.delete(key);
-            const header = wasm_bindgen.wav_header(this.wavRate, 1, dataBytes);
-            this.port.postMessage({ type: "recordStopped", device, track: t, header }, [
-              header.buffer,
-            ]);
-          }
-        }
-      }
-    }
+    if (this.quanta % RECORD_DRAIN_EVERY === 0) this.drainRecords();
 
     // DAW transport report: playhead + rolling/recording per DAW device, on the readout cadence, so the
     // UI can animate the playhead and light the transport buttons.
@@ -332,9 +342,9 @@ class SceneProcessor extends AudioWorkletProcessor {
       if (states.length > 0) this.port.postMessage({ type: "transports", states });
     }
 
-    // A hot-swap just installed a new scene (render_quantum above did the swap): re-send its static
+    // Once render_quantum has installed a queued scene (it may fade out first): re-send its static
     // connection losses once so the cable inspector / levels panel refresh, then clear the flag.
-    if (this.lossesDirty) {
+    if (this.lossesDirty && !this.engine.has_pending_scene()) {
       this.port.postMessage({ type: "losses", losses: this.engine.connection_losses() });
       if (this.pendingPatchInstall) {
         this.port.postMessage({
@@ -345,6 +355,7 @@ class SceneProcessor extends AudioWorkletProcessor {
           this.port.postMessage({
             type: "topologyInstalled",
             transaction: this.pendingPatchInstall.transaction,
+            restartedRecorders: this.pendingPatchInstall.restartedRecorders,
           });
         }
         this.pendingPatchInstall = null;

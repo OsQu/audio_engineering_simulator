@@ -294,10 +294,21 @@ describe("DawController playback", () => {
     void daw.play("a", [0]);
     await worker.answer();
     engine.render("a", 0, 100);
-    daw.recordersReplaced();
+    daw.recordersRestarted(["a"]);
     void daw.play("a", [0]);
     await worker.answer();
     expect(engine.render("a", 0, 2)).toEqual([0, 1]);
+  });
+
+  it("keeps feeding a recorder that carried on through a scene swap", async () => {
+    const { worker, engine, daw } = rig({ "a:0": ramp(3 * HIGHWATER_FRAMES), "b:0": ramp(1000) });
+    void daw.play("a", [0]);
+    void daw.play("b", [0]);
+    await worker.answer();
+    engine.render("a", 0, HIGHWATER_FRAMES);
+    daw.recordersRestarted(["b"]);
+    daw.pump(...engine.report("a"));
+    expect(engine.render("a", 0, 2)).toEqual([HIGHWATER_FRAMES, HIGHWATER_FRAMES + 1]);
   });
 
   it("sends nothing after dispose, even when a load lands later", async () => {
